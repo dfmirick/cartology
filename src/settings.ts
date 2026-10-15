@@ -50,13 +50,13 @@ export interface LabelClass {
 
 /** Groups of OpenMapTiles POI classes offered as label categories. */
 export const POI_GROUPS = {
-  education: ['school', 'college', 'kindergarten'],
+  education: ['school', 'college'], // OpenMapTiles files kindergartens under school
   health: ['hospital'],
   worship: ['place_of_worship'],
   civic: ['town_hall', 'library', 'post', 'police', 'fire_station'],
-  culture: ['museum', 'theatre', 'cinema', 'art_gallery', 'attraction', 'monument', 'castle'],
+  culture: ['museum', 'theatre', 'cinema', 'art_gallery', 'attraction', 'monument', 'castle', 'aquarium'],
   parks: ['park', 'garden', 'golf', 'stadium', 'zoo', 'campsite'],
-  transport: ['railway', 'ferry_terminal', 'aerialway'],
+  transport: ['railway', 'ferry_terminal', 'aerialway', 'harbor'],
   commerce: ['shop', 'grocery', 'restaurant', 'cafe', 'bar', 'lodging'],
 } as const;
 export type PoiGroup = keyof typeof POI_GROUPS;
@@ -71,26 +71,36 @@ export interface Palette {
   halo: string;
 }
 
+// Each layer is one option in docs/layer-framework.md, which maps it to OpenMapTiles classes.
 export interface Layers {
   motorway: LineStyle & { double: boolean };
-  major: LineStyle;
+  major: LineStyle; // primary, secondary
+  tertiary: LineStyle;
   minor: LineStyle;
-  service: LineStyle;
+  service: LineStyle & { driveways: boolean }; // driveways: include driveways and parking aisles
   path: LineStyle;
+  bridge: LineStyle; // rules either side of roads and rails on bridges; width is the rule's px
+  ferry: LineStyle;
   rail: LineStyle & { ties: boolean };
-  waterway: LineStyle;
-  boundary: LineStyle;
+  waterway: LineStyle & { intermittent: boolean }; // intermittent: dash seasonal streams
+  boundary: LineStyle; // admin levels 2–4: national, state
+  county: LineStyle; // admin levels 5–6
+  town: LineStyle; // admin levels 7–8: towns, cities
   runway: LineStyle & { taxiways: boolean };
   building: AreaStyle & { houses: boolean };
+  pier: AreaStyle; // piers and wharves, drawn over the water
+  limits: AreaStyle; // the searched place's boundary (target.limits)
   landuse: AreaStyle;
   industrial: AreaStyle;
   park: AreaStyle;
+  cemetery: AreaStyle;
   institution: AreaStyle; // schools, colleges, hospitals, libraries
   recreation: AreaStyle; // pitches, playgrounds, tracks, stadiums
   airport: AreaStyle; // airport grounds, aprons, runway surfaces
   grass: AreaStyle;
   wood: AreaStyle;
   wetland: AreaStyle;
+  bare: AreaStyle; // sand, beach, rock, ice
   roadDetail: Detail; // more = zoom-12 streets from zoom 8; all = every zoom-14 road from zoom 10
 }
 
@@ -147,6 +157,7 @@ export interface Settings {
     water: LabelClass;
     street: LabelClass;
     island: LabelClass;
+    peak: LabelClass; // hills and cliffs, in the water font's italic
     poi: LabelClass;
     poiFont: string;
     poiMarker: boolean;
@@ -166,6 +177,7 @@ export interface Settings {
   /** Margins and their text (poster.ts); lengths in the export unit, sizes in points. */
   poster: {
     margins: { top: number; bottom: number; left: number; right: number };
+    textColor: string; // border, title and footer
     border: 'none' | 'single' | 'double';
     borderWidth: number; // pt
     title: {
@@ -196,6 +208,7 @@ export interface Settings {
     up: number;
     right: number;
     at: [number, number] | null; // last searched place
+    limits: number[][][][]; // its boundary as MultiPolygon coordinates, if it has one
   };
   view: {
     center: [number, number];
@@ -249,11 +262,12 @@ const area = (show: boolean, fill: string, fillOpacity: number, extra: Partial<A
 
 const label = (show: boolean, size: number, minzoom: number): LabelClass => ({ show, size, minzoom });
 
-type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
+export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K] };
 
 /** A theme sets the global palette plus the colours of every layer. */
-interface Theme {
+export interface Theme {
   palette: Palette;
+  posterText?: string; // border, title and footer ink on the white margins; the label colour unless that is too light
   layers: DeepPartial<Layers>;
 }
 
@@ -273,23 +287,32 @@ function themeLayers(c: {
   return {
     motorway: lines(c.road),
     major: lines(c.road),
+    tertiary: lines(c.road),
     minor: lines(c.road),
     service: lines(c.road),
     path: lines(c.road),
+    bridge: lines(c.ink),
+    ferry: lines(c.river),
     rail: lines(c.ink),
     waterway: lines(c.river),
     boundary: lines(c.boundary),
+    county: lines(c.boundary),
+    town: lines(c.boundary),
     runway: lines(c.ink),
     building: areaC(c.building),
+    pier: areaC(c.building),
+    limits: areaC(c.building, c.boundary),
     landuse: areaC(c.landuse),
     industrial: areaC(c.landuse),
     park: areaC(c.park),
+    cemetery: areaC(c.park),
     institution: areaC(c.institution ?? c.park),
     recreation: areaC(c.park),
     airport: areaC(c.landuse),
     grass: areaC(c.park),
     wood: areaC(c.wood),
     wetland: areaC(c.park, c.river),
+    bare: areaC(c.landuse),
   };
 }
 
@@ -310,6 +333,7 @@ export const THEMES: Record<string, Theme> = {
   },
   'Faded Blueprint': {
     palette: { paper: '#2b4f78', water: '#244668', waterLines: '#c9d8e8', label: '#f1f5f9', waterLabel: '#d5e2ee', halo: '#2b4f78' },
+    posterText: '#2b4f78',
     layers: themeLayers({
       ink: '#e3ecf4',
       road: '#e3ecf4',
@@ -375,6 +399,7 @@ export const THEMES: Record<string, Theme> = {
   },
   'Midnight Engraving': {
     palette: { paper: '#1d1f24', water: '#191b20', waterLines: '#c9b98f', label: '#efe3c2', waterLabel: '#cdbf98', halo: '#1d1f24' },
+    posterText: '#1d1f24',
     layers: themeLayers({
       ink: '#d8c9a0',
       road: '#d8c9a0',
@@ -388,6 +413,7 @@ export const THEMES: Record<string, Theme> = {
   },
   Cyanotype: {
     palette: { paper: '#1f3f73', water: '#1b3866', waterLines: '#e8eef8', label: '#f6f8fc', waterLabel: '#dfe8f5', halo: '#1f3f73' },
+    posterText: '#1f3f73',
     layers: themeLayers({
       ink: '#eef3fa',
       road: '#eef3fa',
@@ -441,7 +467,7 @@ export const THEMES: Record<string, Theme> = {
 };
 
 // Deep merge that keeps only known keys, so old presets pick up new fields.
-function merge<T>(base: T, over: unknown): T {
+export function merge<T>(base: T, over: unknown): T {
   if (Array.isArray(base) || typeof base !== 'object' || base === null) {
     return (over === undefined || (over !== null && typeof over === 'object' && !Array.isArray(over)) ? base : over) as T;
   }
@@ -459,29 +485,41 @@ export function applyTheme(s: Settings, theme: Theme): Settings {
     ...s,
     palette: { ...theme.palette },
     layers: merge(s.layers, theme.layers),
+    poster: { ...s.poster, textColor: theme.posterText ?? theme.palette.label },
   };
 }
 
 const BASE_LAYERS: Layers = {
   motorway: { ...line(true, '#000', 1), double: true },
   major: line(true, '#000', 0.95),
+  tertiary: line(true, '#000', 0.9, { width: 0.75 }),
   minor: line(true, '#000', 0.8, { minWidth: 0.35 }),
-  service: line(true, '#000', 0.6, { minzoom: 13 }),
-  path: line(false, '#000', 0.6, { dash: 'dashed', minzoom: 13 }),
+  service: { ...line(true, '#000', 0.6, { minzoom: 13 }), driveways: false },
+  path: line(false, '#000', 0.6, { dash: 'dotted', minzoom: 13 }),
+  bridge: line(true, '#000', 0.85, { width: 0.6, minzoom: 12 }),
+  ferry: line(true, '#000', 0.6, { dash: 'dashed', minzoom: 9 }),
   rail: { ...line(true, '#000', 0.9), ties: true },
-  waterway: line(true, '#000', 0.9),
-  boundary: line(true, '#000', 0.6, { dash: 'dash-dot' }),
+  waterway: { ...line(true, '#000', 0.9), intermittent: true },
+  // The reference rules state lines solid, county lines in long dashes and town lines dash-dot.
+  boundary: line(true, '#000', 0.6, { width: 1.4 }),
+  county: line(true, '#000', 0.6, { dash: 'dashed' }),
+  town: line(true, '#000', 0.6, { dash: 'dash-dot', width: 0.8 }),
   runway: { ...line(true, '#000', 0.8, { minzoom: 10 }), taxiways: true },
   building: { ...area(true, '#000', 0.55, { outline: true, outlineWidth: 0.4, outlineOpacity: 0.7, minzoom: 13 }), houses: true },
+  pier: area(true, '#000', 0.45, { outline: true, outlineWidth: 0.5, outlineOpacity: 0.8, minzoom: 12 }),
+  // Off until wanted: "Tinted portion shows corporate limits" on the reference.
+  limits: area(false, '#000', 0.3, { outline: true, outlineWidth: 0.8, outlineOpacity: 0.7, outlineDash: 'dash-dot' }),
   landuse: area(true, '#000', 0.32, { pattern: 'hatch', patternOpacity: 0.14, patternSpacing: 3 }),
   industrial: area(true, '#000', 0.3, { pattern: 'crosshatch', patternOpacity: 0.15, patternSpacing: 4 }),
   park: area(true, '#000', 0.6, { outline: true, outlineDash: 'dotted', outlineOpacity: 0.5, minzoom: 0 }),
+  cemetery: area(true, '#000', 0.6, { pattern: 'dots-offset', patternOpacity: 0.3, patternSpacing: 6, outline: true, outlineOpacity: 0.5, minzoom: 12 }),
   institution: area(true, '#000', 0.75, { outline: true, outlineWidth: 0.5, outlineOpacity: 0.45 }),
   recreation: area(true, '#000', 0.5, { outline: true, outlineDash: 'dotted', outlineOpacity: 0.4, minzoom: 12 }),
   airport: area(true, '#000', 0.35, { pattern: 'dots-offset', patternOpacity: 0.25, patternSpacing: 5, minzoom: 9 }),
   grass: area(true, '#000', 0.35),
   wood: area(true, '#000', 0.45, { pattern: 'stipple', patternOpacity: 0.35, patternSpacing: 5, patternWidth: 0.7 }),
   wetland: area(true, '#000', 0.3, { pattern: 'dots', patternOpacity: 0.45, patternSpacing: 4, patternWidth: 0.8 }),
+  bare: area(true, '#000', 0.15, { pattern: 'stipple', patternOpacity: 0.4, patternSpacing: 4, patternWidth: 0.6 }),
   roadDetail: 'standard',
 };
 
@@ -533,6 +571,7 @@ export const DEFAULTS: Settings = {
     water: label(true, 13, 0),
     street: label(false, 9, 13),
     island: label(true, 10, 10),
+    peak: label(true, 8.5, 11),
     poi: label(false, 8, 14),
     poiFont: 'IM Fell English Italic',
     poiMarker: true,
@@ -551,6 +590,7 @@ export const DEFAULTS: Settings = {
   },
   poster: {
     margins: { top: 2.6, bottom: 1.2, left: 1.2, right: 1.2 },
+    textColor: '#231b13',
     border: 'double',
     borderWidth: 1,
     title: {
@@ -575,7 +615,7 @@ export const DEFAULTS: Settings = {
       offset: 9,
     },
   },
-  target: { offset: false, up: 33, right: 0, at: null },
+  target: { offset: false, up: 33, right: 0, at: null, limits: [] },
   view: {
     center: [-71.03, 42.33],
     zoom: 11.2,

@@ -95,6 +95,8 @@ function classFor(s: Settings, layerId: string): { cls: LabelClass; font: string
       return { cls: lb.suburb, font: lb.placeFont, spacing: lb.letterSpacing * 0.8, maxWidth: 10 };
     case 'label-poi':
       return { cls: lb.poi, font: lb.poiFont, spacing: lb.letterSpacing * 0.3, maxWidth: 8 };
+    case 'label-peak':
+      return { cls: lb.peak, font: lb.waterFont, spacing: lb.letterSpacing * 0.3, maxWidth: 8 };
     case 'label-island':
       return { cls: lb.island, font: lb.waterFont, spacing: lb.letterSpacing * 0.6, maxWidth: 10 };
     default:
@@ -108,7 +110,7 @@ function waterSizeFactor(f: MapGeoJSONFeature) {
 }
 
 const curveFor = (s: Settings, layerId: string) =>
-  layerId === 'label-poi' ? 0 : layerId === 'label-water' || layerId === 'label-island' ? s.labels.waterCurve : s.labels.placeCurve;
+  layerId === 'label-poi' || layerId === 'label-peak' ? 0 : layerId === 'label-water' || layerId === 'label-island' ? s.labels.waterCurve : s.labels.placeCurve;
 
 // How far a curve bends a label of width w (positive bows upward ∩).
 const sagFor = (w: number, curve: number) => curve * w * 0.12;
@@ -173,7 +175,7 @@ export async function fitLabels(map: MLMap, frame: Rect, s: Settings, nudge = tr
     const { cls, font, spacing, maxWidth } = classFor(s, f.layer.id);
     const isSearched = !!searched && text.toLowerCase() === searched;
     const size = textSizeAt(cls.size, zoom) * (f.layer.id === 'label-water' ? waterSizeFactor(f) : 1) * (isSearched ? s.labels.searchedScale : 1);
-    const shown = s.labels.uppercase && f.layer.id !== 'label-poi' ? text.toUpperCase() : text;
+    const shown = s.labels.uppercase && f.layer.id !== 'label-poi' && f.layer.id !== 'label-peak' ? text.toUpperCase() : text;
     const curve = curveFor(s, f.layer.id);
     // Curved labels are set on one line; straight ones may wrap.
     const { w, h } = curve ? { w: measure(shown, font, size, spacing), h: size * 1.2 } : labelBox(shown, font, size, spacing, maxWidth);

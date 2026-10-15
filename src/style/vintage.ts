@@ -10,7 +10,7 @@ export const ORIGINAL_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty'
 export const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 /** Point labels that are redrawn from computed copies (fitted to the frame, curved, halos under text). */
-export const POINT_LABEL_LAYERS = ['label-capital', 'label-city', 'label-town', 'label-water', 'label-village', 'label-island', 'label-suburb', 'label-poi'];
+export const POINT_LABEL_LAYERS = ['label-capital', 'label-city', 'label-town', 'label-water', 'label-village', 'label-island', 'label-suburb', 'label-peak', 'label-poi'];
 /** Gap (ems) between a POI's dot and its label. */
 export const POI_TEXT_GAP = 0.6;
 
@@ -39,6 +39,8 @@ const widths = (stops: [number, number][], mult: number, minWidth = 0) =>
 const vis = (show: boolean): 'visible' | 'none' => (show ? 'visible' : 'none');
 const cls = (...classes: string[]): ExpressionSpecification => ['in', ['get', 'class'], ['literal', classes]];
 const notTunnel: ExpressionSpecification = ['!=', ['get', 'brunnel'], 'tunnel'];
+const isBridge: ExpressionSpecification = ['==', ['get', 'brunnel'], 'bridge'];
+const isPolygon: ExpressionSpecification = ['==', ['geometry-type'], 'Polygon'];
 const isLetter: ExpressionSpecification = ['has', '_char'];
 
 // Dash arrays are in multiples of line width.
@@ -58,7 +60,10 @@ const LETTER_LAYOUT = {
 export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification {
   const { palette: p, layers: L, labels: lb } = s;
   const layers: LayerSpecification[] = [];
-  const sources: StyleSpecification['sources'] = { omt: { type: 'vector', url: TILES_URL } };
+  const sources: StyleSpecification['sources'] = {
+    omt: { type: 'vector', url: TILES_URL },
+    limits: { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'MultiPolygon', coordinates: s.target.limits } } },
+  };
   const merged = (kind: 'buildings' | 'roads' | 'detail', zoom: number) => {
     const id = `${kind}-${zoom}`;
     sources[id] = { type: 'vector', tiles: [mergedUrl(kind, zoom)], minzoom: 0, maxzoom: 14 };
@@ -67,7 +72,7 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
 
   // Polygon class: optional opaque paper base (hides tints under buildings), tint, pattern, border.
   const area = (id: string, sourceLayer: string, filter: FilterSpecification, a: AreaStyle, src = { source: 'omt', minzoom: a.minzoom }, outlineLayer = sourceLayer, opaque = false) => {
-    const base = { ...src, 'source-layer': sourceLayer, filter };
+    const base = { ...src, ...(sourceLayer && { 'source-layer': sourceLayer }), filter };
     if (opaque) layers.push({ ...base, id: `${id}-base`, type: 'fill', layout: { visibility: vis(a.show) }, paint: { 'fill-color': p.paper } } as LayerSpecification);
     layers.push({ ...base, id, type: 'fill', layout: { visibility: vis(a.show && a.fillOpacity > 0) }, paint: { 'fill-color': a.fill, 'fill-opacity': a.fillOpacity } } as LayerSpecification);
     if (a.pattern !== 'none') {
@@ -76,7 +81,7 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
     }
     layers.push({
       ...base,
-      'source-layer': outlineLayer,
+      ...(outlineLayer && { 'source-layer': outlineLayer }),
       id: `${id}-outline`,
       type: 'line',
       layout: { visibility: vis(a.show && a.outline), 'line-join': 'round', 'line-cap': a.outlineDash === 'dotted' ? 'round' : 'butt' },
@@ -95,17 +100,22 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
       paint: { 'line-color': l.color, 'line-opacity': l.opacity, 'line-width': width, ...dashPaint(l.dash) },
     } as LayerSpecification);
 
-  // --- areas ---
-  area('wood', 'landcover', cls('wood', 'forest'), L.wood);
+  // --- areas (classes per docs/layer-framework.md) ---
+  area('wood', 'landcover', cls('wood'), L.wood);
   area('grass', 'landcover', cls('grass', 'farmland'), L.grass);
   area('wetland', 'landcover', cls('wetland'), L.wetland);
+  area('bare', 'landcover', cls('sand', 'rock', 'ice'), L.bare);
   area('landuse', 'landuse', cls('residential', 'suburb', 'neighbourhood', 'quarter'), L.landuse);
-  area('industrial', 'landuse', cls('commercial', 'industrial', 'retail', 'railway'), L.industrial);
+  area('industrial', 'landuse', cls('commercial', 'industrial', 'retail', 'railway', 'garages', 'quarry', 'dam', 'bus_station', 'military'), L.industrial);
+  // Parks come from the park layer (protected areas) and from landuse=park.
   area('park', 'park', ['all'], L.park);
-  area('cemetery', 'landuse', cls('cemetery'), L.park);
+  area('park-landuse', 'landuse', cls('park'), L.park);
+  area('cemetery', 'landuse', cls('cemetery'), L.cemetery);
   area('institution', 'landuse', cls('school', 'university', 'college', 'kindergarten', 'hospital', 'library'), L.institution);
-  area('recreation', 'landuse', cls('pitch', 'playground', 'track', 'stadium'), L.recreation);
-  area('airport', 'aeroway', ['all', ['==', ['geometry-type'], 'Polygon'], cls('aerodrome', 'apron', 'runway', 'taxiway', 'helipad')], L.airport);
+  area('recreation', 'landuse', cls('pitch', 'playground', 'track', 'stadium', 'recreation_ground', 'theme_park', 'zoo'), L.recreation);
+  area('airport', 'aeroway', ['all', isPolygon, cls('aerodrome', 'apron', 'runway', 'taxiway', 'helipad')], L.airport);
+  // The searched place's own boundary, tinted like the reference's corporate limits.
+  area('limits', '', ['all'], L.limits, { source: 'limits', minzoom: L.limits.minzoom });
 
   // Water (paper, tint and engraved lines) is a worker-computed raster above the tints, so nothing tints it.
   if (extras.water) {
@@ -113,9 +123,20 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
     layers.push({ id: 'waterlines', type: 'raster', source: 'waterlines', paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } });
   }
 
-  const ww = L.waterway.width;
+  // Piers, wharves and bridge decks sit on the water, on a paper base that hides the water lines.
+  const pr = L.pier;
+  area('pier', 'transportation', ['all', isPolygon, cls('pier', 'bridge')], pr, undefined, undefined, true);
+  line('pier-line', 'transportation', ['all', ['==', ['geometry-type'], 'LineString'], cls('pier')], { ...pr, color: pr.outline ? pr.outlineColor : pr.fill, opacity: 1, width: 1, dash: 'solid', minWidth: 0 }, widths([[13, 0.5], [16, 2], [18, 5]], 1));
+
+  const wl = L.waterway;
+  const ww = wl.width;
   const riverStops = [[8, 0.5, 0.1], [14, 1.6, 0.6], [18, 4, 1.5]].flatMap(([z, river, other]) => [z, ['match', ['get', 'class'], 'river', river * ww, other * ww]]);
-  line('waterway', 'waterway', ['all', cls('river', 'canal', 'stream'), notTunnel], L.waterway, ['interpolate', ['exponential', 1.5], ['zoom'], ...riverStops] as ExpressionSpecification);
+  const riverWidth = ['interpolate', ['exponential', 1.5], ['zoom'], ...riverStops] as ExpressionSpecification;
+  const isIntermittent: ExpressionSpecification = ['==', ['get', 'intermittent'], 1];
+  const waterways: FilterSpecification = ['all', cls('river', 'canal', 'stream'), notTunnel];
+  // Seasonal streams are dashed, the blue-line convention for water that comes and goes.
+  line('waterway', 'waterway', wl.intermittent ? [...waterways, ['!', isIntermittent]] : waterways, wl, riverWidth);
+  line('waterway-intermittent', 'waterway', [...waterways, isIntermittent], { ...wl, show: wl.show && wl.intermittent, dash: 'dashed' }, riverWidth);
 
   const rw = L.runway;
   const aeroLine = (c: string): FilterSpecification => ['all', ['==', ['geometry-type'], 'LineString'], cls(c)];
@@ -136,20 +157,44 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
     true,
   );
 
-  line('boundary', 'boundary', ['all', ['<=', ['get', 'admin_level'], 8], ['!=', ['get', 'maritime'], 1]], L.boundary, [
-    'match', ['get', 'admin_level'], [2, 3, 4], 1.4 * L.boundary.width, 0.8 * L.boundary.width,
-  ] as ExpressionSpecification);
+  // Boundaries by admin level: national and state (2–4), county (5–6), town and city (7–8).
+  const boundary = (id: 'boundary' | 'county' | 'town', min: number, max: number) =>
+    line(id, 'boundary', ['all', ['>=', ['get', 'admin_level'], min], ['<=', ['get', 'admin_level'], max], ['!=', ['get', 'maritime'], 1]], L[id], L[id].width as unknown as ExpressionSpecification);
+  boundary('boundary', 2, 4);
+  boundary('county', 5, 6);
+  boundary('town', 7, 8);
 
   // --- roads (optionally merged from detailed tiles so small roads show zoomed out) ---
   const roadZoom = { standard: 0, more: 12, all: 14 }[L.roadDetail];
   const roadSource = roadZoom ? merged('roads', roadZoom) : 'omt';
   const roadSrc = (l: LineStyle, floor = 0) => ({ source: roadSource, minzoom: Math.max(l.minzoom, floor, roadZoom ? minMergedZoom(roadZoom) : 0) });
   const roads = (...c: string[]): FilterSpecification => ['all', cls(...c), notTunnel];
-  const road = (id: string, c: string[], l: LineStyle, stops: [number, number][]) => line(id, 'transportation', roads(...c), l, widths(stops, l.width, l.minWidth), roadSrc(l));
+  // Bridges: a thin rule either side of the road, as engravers drew them, using the road's width as the gap.
+  const B = L.bridge;
+  const bridgeRules = (id: string, filter: FilterSpecification, l: LineStyle, gap: ExpressionSpecification) =>
+    layers.push({
+      id: `${id}-bridge`,
+      type: 'line',
+      ...roadSrc(l, B.minzoom),
+      'source-layer': 'transportation',
+      filter: ['all', filter, isBridge],
+      layout: { visibility: vis(l.show && B.show), 'line-join': 'round' },
+      paint: { 'line-color': B.color, 'line-opacity': B.opacity, 'line-width': Math.max(B.minWidth, B.width), 'line-gap-width': gap, ...dashPaint(B.dash) },
+    } as LayerSpecification);
+  const road = (id: string, c: string[], l: LineStyle, stops: [number, number][], filter = roads(...c)) => {
+    const width = widths(stops, l.width, l.minWidth);
+    line(id, 'transportation', filter, l, width, roadSrc(l));
+    bridgeRules(id, filter, l, width);
+  };
   road('path', ['path', 'track'], L.path, [[13, 0.3], [18, 1]]);
-  road('service', ['service'], L.service, [[12, 0.12], [14, 0.35], [18, 1.6]]);
+  const noDriveways: ExpressionSpecification = ['!', ['in', ['coalesce', ['get', 'service'], ''], ['literal', ['driveway', 'parking_aisle']]]];
+  road('service', ['service'], L.service, [[12, 0.12], [14, 0.35], [18, 1.6]], L.service.driveways ? roads('service') : ['all', cls('service'), notTunnel, noDriveways]);
   road('minor', ['minor'], L.minor, [[11, 0.15], [14, 0.5], [18, 2.2]]);
-  road('major', ['primary', 'secondary', 'tertiary'], L.major, [[8, 0.3], [12, 0.8], [18, 4]]);
+  road('tertiary', ['tertiary'], L.tertiary, [[8, 0.3], [12, 0.8], [18, 4]]);
+  road('major', ['primary', 'secondary'], L.major, [[8, 0.3], [12, 0.8], [18, 4]]);
+
+  // Ferry routes: dashed lines across the water, like the reference's ship channels.
+  line('ferry', 'transportation', cls('ferry'), L.ferry, widths([[9, 0.4], [14, 0.8], [18, 1.5]], L.ferry.width, L.ferry.minWidth), roadSrc(L.ferry));
 
   // Highways: dark casing with a paper core, like the double-ruled turnpikes of old maps.
   const mw = L.motorway;
@@ -168,6 +213,7 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
   const rail = L.rail;
   const railFilter: FilterSpecification = ['all', cls('rail', 'transit'), notTunnel, ['!', ['has', 'service']]];
   line('rail', 'transportation', railFilter, rail, widths([[8, 0.4], [14, 0.9], [18, 1.6]], rail.width, rail.minWidth), roadSrc(rail));
+  bridgeRules('rail', railFilter, rail, rail.ties ? widths([[10, 2], [14, 3.5], [18, 7]], rail.width) : widths([[8, 0.4], [14, 0.9], [18, 1.6]], rail.width, rail.minWidth));
   layers.push({
     id: 'rail-ties',
     type: 'line',
@@ -251,10 +297,18 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
       'text-max-width': 10,
       'symbol-sort-key': sortKey,
     });
+  // Hills: mixed-case italic like the reference's "Corey's Hill"; mountain_peak isn't in the merged label data.
+  symbol('label-peak', { source: 'omt', minzoom: lb.peak.minzoom }, 'mountain_peak', ['all', cls('peak', 'volcano', 'saddle', 'ridge', 'cliff'), ['has', 'name']], lb.peak.show, lb.waterFont, {
+    'text-size': textSize(lb.peak.size),
+    'text-letter-spacing': lb.letterSpacing * 0.3,
+    'text-max-width': 8,
+    'symbol-sort-key': sortKey,
+  });
+
   // OpenMapTiles marks national (2) and state/provincial (3–4) capitals.
   const isCapital: ExpressionSpecification = ['in', ['get', 'capital'], ['literal', [2, 3, 4]]];
-  place('label-island', cls('island', 'islet'), lb.island, lb.waterFont, 0.6);
-  place('label-suburb', cls('suburb', 'neighbourhood', 'quarter'), lb.suburb, lb.placeFont, 0.8);
+  place('label-island', cls('island'), lb.island, lb.waterFont, 0.6);
+  place('label-suburb', cls('suburb', 'borough', 'neighbourhood', 'quarter'), lb.suburb, lb.placeFont, 0.8);
   place('label-village', cls('village', 'hamlet'), lb.village, lb.placeFont, 1);
   place('label-town', cls('town'), lb.town, lb.placeFont, 1.2);
   place('label-city', ['all', cls('city'), ['!', isCapital]], lb.city, lb.cityFont, 1.4);
@@ -301,7 +355,7 @@ export function buildMaskStyle(s: Settings): StyleSpecification {
         type: 'fill',
         source: 'omt',
         'source-layer': 'water',
-        filter: ['all', cls(...(s.water.inland ? ['ocean', 'lake', 'river'] : ['ocean'])), notTunnel],
+        filter: ['all', cls(...(s.water.inland ? ['ocean', 'lake', 'river', 'pond', 'dock'] : ['ocean'])), notTunnel],
         paint: { 'fill-color': '#fff' },
       },
     ],

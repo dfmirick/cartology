@@ -1,4 +1,5 @@
-import maplibregl, { type Map as MLMap } from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
+import type { Map as MLMap } from 'maplibre-gl';
 import type { Settings } from '../settings';
 import { rgb } from '../colors';
 import { buildMaskStyle } from '../style/vintage';

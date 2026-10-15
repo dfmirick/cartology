@@ -1,7 +1,9 @@
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import type { FeatureCollection } from 'geojson';
+import { TEMPLATES, applyTemplate } from './templates';
 import { BUNDLED_FONTS, DEFAULTS, DETAILS, POI_GROUPS, THEMES, applyTheme, exportPixels, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type Mode, type PoiGroup, type Quality, type Settings } from './settings';
 import { effective } from './colors';
 import { buildStyle, EMPTY_FC, ORIGINAL_STYLE_URL, type StyleExtras } from './style/vintage';
@@ -44,6 +46,8 @@ let waterImage: StyleExtras['water'];
 
 const currentStyle = () => (settings.mode === 'original' ? ORIGINAL_STYLE_URL : buildStyle(E(), { labels: { mode: 'ghost', data: fitted }, water: waterImage }));
 
+// MapLibre v6 resolves its worker relative to its own module, which Vite's dep pre-bundling breaks.
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
 registerTileProtocols();
 
 const map = new maplibregl.Map({
@@ -95,7 +99,7 @@ function drawPreviewGrain() {
   ctx.fillRect(0, 0, grainCanvas.width, grainCanvas.height);
   const { poster, map: m } = posterNow();
   drawGrain(ctx, grainCanvas.width, grainCanvas.height, q, settings, [-poster.x, -poster.y]);
-  // In Preview the grain covers only the map, as in the export (margins stay white).
+  // In Preview the grain covers only the map, as in the export (margins stay flat).
   grainCanvas.style.clipPath = settings.mode === 'preview' ? `inset(${m.y}px ${w - m.x - m.width}px ${h - m.y - m.height}px ${m.x}px)` : '';
 }
 
@@ -233,9 +237,10 @@ function showTarget(zoom?: number) {
 }
 
 header.append(
-  createSearch(map, frameRect, stage, (name, at, zoom) => {
+  createSearch(map, frameRect, stage, (name, at, zoom, limits) => {
     settings.labels.searchedName = name;
     settings.target.at = at;
+    settings.target.limits = limits;
     showTarget(zoom);
     panel.refresh();
     apply('style');
@@ -358,6 +363,18 @@ function themeControl(): HTMLElement {
 }
 
 function presetControls(): HTMLElement {
+  const templateSel = el(
+    'select',
+    {},
+    el('option', { value: '' }, 'Start from a template…'),
+    ...Object.entries(TEMPLATES).map(([k, t]) => el('option', { value: k, title: t.description }, k)),
+  ) as HTMLSelectElement;
+  templateSel.onchange = () => {
+    const t = TEMPLATES[templateSel.value];
+    templateSel.value = '';
+    if (t) setSettings(applyTemplate(settings, t));
+  };
+
   const savedSel = el('select') as HTMLSelectElement;
   const fillSaved = () => {
     const presets = loadPresets();
@@ -411,6 +428,7 @@ function presetControls(): HTMLElement {
   return el(
     'div',
     { class: 'presets' },
+    templateSel,
     savedSel,
     el('div', { class: 'btns' }, saveBtn, delBtn),
     el('div', { class: 'btns' }, exportJson, importJson, reset),
@@ -494,6 +512,7 @@ const sections: Section[] = [
       { type: 'heading', text: 'Border' },
       { type: 'select', path: 'poster.border', label: 'Style', options: ['none', 'single', 'double'] },
       { type: 'range', path: 'poster.borderWidth', label: 'Weight (pt)', min: 0.25, max: 6, step: 0.05 },
+      { type: 'color', path: 'poster.textColor', label: 'Border & text' },
       { type: 'heading', text: 'Searched place position' },
       { type: 'toggle', path: 'target.offset', label: 'Offset from centre' },
       { type: 'range', path: 'target.up', label: 'Up (%)', min: -100, max: 100, step: 1 },
@@ -541,7 +560,7 @@ const sections: Section[] = [
       { type: 'range', path: 'adjust.fade', label: 'Fade to paper', min: 0, max: 1, step: 0.01 },
       { type: 'heading', text: 'Base colours' },
       { type: 'color', path: 'palette.paper', label: 'Paper / land' },
-      { type: 'color', path: 'palette.label', label: 'Labels & text' },
+      { type: 'color', path: 'palette.label', label: 'Labels' },
       { type: 'color', path: 'palette.waterLabel', label: 'Water labels' },
       { type: 'heading', text: 'Paper grain' },
       { type: 'range', path: 'paper.grain', label: 'Amount', min: 0, max: 1, step: 0.01 },
@@ -555,7 +574,7 @@ const sections: Section[] = [
       { type: 'heading', text: 'Fill' },
       { type: 'color', path: 'palette.water', label: 'Tint' },
       { type: 'range', path: 'water.fillOpacity', label: 'Tint opacity', min: 0, max: 1, step: 0.01 },
-      { type: 'toggle', path: 'water.inland', label: 'Lakes & rivers too' },
+      { type: 'toggle', path: 'water.inland', label: 'Lakes, ponds, rivers & docks too' },
       { type: 'heading', text: 'Engraved lines' },
       { type: 'toggle', path: 'water.enabled', label: 'Show' },
       { type: 'color', path: 'palette.waterLines', label: 'Colour' },
@@ -577,12 +596,21 @@ const sections: Section[] = [
       { type: 'area', path: 'layers.landuse', label: 'Residential areas' },
       { type: 'area', path: 'layers.industrial', label: 'Commercial & industrial' },
       { type: 'area', path: 'layers.institution', label: 'Schools, colleges, hospitals' },
-      { type: 'area', path: 'layers.park', label: 'Parks & cemeteries' },
+      { type: 'area', path: 'layers.park', label: 'Parks' },
+      { type: 'area', path: 'layers.cemetery', label: 'Cemeteries' },
       { type: 'area', path: 'layers.recreation', label: 'Sports grounds & playgrounds' },
       { type: 'area', path: 'layers.grass', label: 'Grass & farmland' },
       { type: 'area', path: 'layers.wood', label: 'Woods' },
       { type: 'area', path: 'layers.wetland', label: 'Wetlands' },
+      { type: 'area', path: 'layers.bare', label: 'Sand, beach & rock' },
       { type: 'area', path: 'layers.airport', label: 'Airport grounds' },
+      { type: 'area', path: 'layers.pier', label: 'Piers, wharves & bridge decks' },
+      {
+        type: 'area',
+        path: 'layers.limits',
+        label: 'Searched place limits',
+        note: () => (settings.target.limits.length ? 'Tints the searched place’s own boundary, like the reference’s corporate limits.' : 'Search for a town or city to get its boundary.'),
+      },
       {
         type: 'area',
         path: 'layers.building',
@@ -609,14 +637,20 @@ const sections: Section[] = [
       { type: 'heading', text: 'Roads' },
       { type: 'line', path: 'layers.motorway', label: 'Highways', extras: [{ type: 'toggle', path: 'layers.motorway.double', label: 'Double-ruled' }] },
       { type: 'line', path: 'layers.major', label: 'Major roads' },
+      { type: 'line', path: 'layers.tertiary', label: 'Secondary roads' },
       { type: 'line', path: 'layers.minor', label: 'Residential streets' },
-      { type: 'line', path: 'layers.service', label: 'Service roads & drives' },
+      { type: 'line', path: 'layers.service', label: 'Service roads', extras: [{ type: 'toggle', path: 'layers.service.driveways', label: 'Driveways & parking aisles' }] },
       { type: 'line', path: 'layers.path', label: 'Paths & tracks' },
+      { type: 'line', path: 'layers.bridge', label: 'Bridge rules' },
       { type: 'heading', text: 'Other lines' },
       { type: 'line', path: 'layers.rail', label: 'Railways', extras: [{ type: 'toggle', path: 'layers.rail.ties', label: 'Cross-ties' }] },
+      { type: 'line', path: 'layers.ferry', label: 'Ferry routes' },
       { type: 'line', path: 'layers.runway', label: 'Runways', extras: [{ type: 'toggle', path: 'layers.runway.taxiways', label: 'Taxiways' }] },
-      { type: 'line', path: 'layers.waterway', label: 'Rivers & streams' },
-      { type: 'line', path: 'layers.boundary', label: 'Boundaries' },
+      { type: 'line', path: 'layers.waterway', label: 'Rivers & streams', extras: [{ type: 'toggle', path: 'layers.waterway.intermittent', label: 'Dash seasonal streams' }] },
+      { type: 'heading', text: 'Boundaries' },
+      { type: 'line', path: 'layers.boundary', label: 'National & state' },
+      { type: 'line', path: 'layers.county', label: 'County' },
+      { type: 'line', path: 'layers.town', label: 'Town & city' },
     ],
   },
   {
@@ -627,7 +661,7 @@ const sections: Section[] = [
       fontSelect('labels.capitalFont', 'Capitals'),
       fontSelect('labels.cityFont', 'Cities'),
       fontSelect('labels.placeFont', 'Towns'),
-      fontSelect('labels.waterFont', 'Water'),
+      fontSelect('labels.waterFont', 'Water, islands & hills'),
       fontSelect('labels.streetFont', 'Streets'),
       fontSelect('labels.poiFont', 'Places of interest'),
       { type: 'group', label: 'Add a Google Font', controls: [fontPicker] },
@@ -648,6 +682,7 @@ const sections: Section[] = [
       { type: 'labelClass', path: 'labels.village', label: 'Villages' },
       { type: 'labelClass', path: 'labels.suburb', label: 'Neighbourhoods' },
       { type: 'labelClass', path: 'labels.island', label: 'Islands' },
+      { type: 'labelClass', path: 'labels.peak', label: 'Hills' },
       { type: 'labelClass', path: 'labels.water', label: 'Water bodies' },
       { type: 'labelClass', path: 'labels.street', label: 'Streets' },
       { type: 'labelClass', path: 'labels.poi', label: 'Places of interest' },
@@ -679,7 +714,7 @@ const sections: Section[] = [
       { type: 'range', path: 'labels.searchedScale', label: 'Size', min: 0.5, max: 4, step: 0.05 },
     ],
   },
-  { group: SAVED, title: 'Presets & files', controls: [{ type: 'custom', render: presetControls }] },
+  { group: SAVED, title: 'Templates & presets', controls: [{ type: 'custom', render: presetControls }] },
 ];
 
 const panel = new Panel(document.getElementById('panel-body')!, S, (_path, kind) => apply(kind), DEFAULTS);

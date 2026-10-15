@@ -1,4 +1,4 @@
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
 import { exportPixels, type Settings } from './settings';
 import { effective } from './colors';
@@ -105,7 +105,7 @@ export async function renderPoster(settings: Settings, layout: PosterLayout, onP
   onProgress('Finishing…');
   if (!original) {
     await drawDecor(ctx, s, { x: 0, y: 0, width: outW, height: outH }, { x: ox, y: oy, width: mapW, height: mapH }, layout.pxPerInch * ratio);
-    // Grain on the map only; the white margins stay untextured.
+    // Grain on the map only; the margins stay flat so prints have a clean edge.
     ctx.save();
     ctx.beginPath();
     ctx.rect(ox, oy, mapW, mapH);

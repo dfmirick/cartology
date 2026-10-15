@@ -7,11 +7,12 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "fonts": "node scripts/fonts.mjs"
+    "fonts": "node scripts/fonts.mjs",
+    "inventory": "node scripts/inventory.mjs"
   },
   "dependencies": {
     "@mapbox/vector-tile": "^2.0.5",
-    "maplibre-gl": "^5.24.0",
+    "maplibre-gl": "^6.14.0",
     "pbf": "^4.0.2"
   },
   "devDependencies": {

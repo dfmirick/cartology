@@ -64,11 +64,12 @@ function draw(kind: string, color: string, spacing: number, width: number, pr: n
   return ctx.getImageData(0, 0, c.width, c.height);
 }
 
+// MapLibre v6 only lets a resolver supply a missing image in time; the styleimagemissing event comes too late.
 export function attachPatterns(map: MLMap) {
-  map.on('styleimagemissing', (e: { id: string }) => {
-    if (!e.id.startsWith('pat:') || map.hasImage(e.id)) return;
-    const [, kind, color, spacing, width] = e.id.split(':');
+  map.setMissingStyleImageResolver((id) => {
+    if (!id.startsWith('pat:') || map.hasImage(id)) return;
+    const [, kind, color, spacing, width] = id.split(':');
     const pr = map.getPixelRatio();
-    map.addImage(e.id, draw(kind, color, +spacing, +width, pr), { pixelRatio: pr });
+    map.addImage(id, draw(kind, color, +spacing, +width, pr), { pixelRatio: pr });
   });
 }

@@ -1,4 +1,5 @@
-import maplibregl, { type Map as MLMap } from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
+import type { Map as MLMap } from 'maplibre-gl';
 import { el } from './ui';
 import type { Rect } from './poster';
 
@@ -7,10 +8,19 @@ interface Hit {
   lat: string;
   lon: string;
   boundingbox: [string, string, string, string]; // south, north, west, east
+  geojson?: { type: string; coordinates: unknown };
+}
+
+/** The hit's outline as MultiPolygon coordinates, or none for a point or a road. */
+function limitsOf(hit: Hit): number[][][][] {
+  const g = hit.geojson;
+  if (g?.type === 'Polygon') return [g.coordinates as number[][][]];
+  if (g?.type === 'MultiPolygon') return g.coordinates as number[][][][];
+  return [];
 }
 
 /** Nominatim place search (on Enter only, per its usage policy); onPick gets the place and a zoom that fits it in the frame. */
-export function createSearch(map: MLMap, getFrame: () => Rect, stage: HTMLElement, onPick: (name: string, at: [number, number], zoom: number) => void): HTMLElement {
+export function createSearch(map: MLMap, getFrame: () => Rect, stage: HTMLElement, onPick: (name: string, at: [number, number], zoom: number, limits: number[][][][]) => void): HTMLElement {
   const input = el('input', { type: 'search', placeholder: 'Search a place and press Enter…', 'aria-label': 'Search a place' }) as HTMLInputElement;
   const results = el('ul', { class: 'search-results', hidden: '' });
   const form = el('form', { class: 'search' }, input, results);
@@ -31,7 +41,7 @@ export function createSearch(map: MLMap, getFrame: () => Rect, stage: HTMLElemen
       right: stage.clientWidth - f.x - f.width + pad,
     };
     const cam = map.cameraForBounds(new maplibregl.LngLatBounds([w, s], [e, n]), { padding });
-    onPick(hit.display_name.split(',')[0].trim(), [+hit.lon, +hit.lat], Math.min(cam?.zoom ?? 13, 15));
+    onPick(hit.display_name.split(',')[0].trim(), [+hit.lon, +hit.lat], Math.min(cam?.zoom ?? 13, 15), limitsOf(hit));
   }
 
   form.onsubmit = async (ev) => {
@@ -41,7 +51,7 @@ export function createSearch(map: MLMap, getFrame: () => Rect, stage: HTMLElemen
     results.replaceChildren(el('li', { class: 'muted' }, 'Searching…'));
     results.removeAttribute('hidden');
     try {
-      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=6&q=${encodeURIComponent(q)}`);
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=6&polygon_geojson=1&polygon_threshold=0.0005&q=${encodeURIComponent(q)}`);
       const hits: Hit[] = await r.json();
       if (!hits.length) {
         results.replaceChildren(el('li', { class: 'muted' }, 'No matches'));

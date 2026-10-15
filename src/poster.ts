@@ -62,7 +62,7 @@ export async function drawDecor(ctx: CanvasRenderingContext2D, s: Settings, post
   const pt = (v: number) => (v / 72) * pxPerInch;
   ctx.save();
 
-  // Margins are plain white (no paper tint or grain) so prints have a clean border.
+  // Margins are pure white with no grain, so nothing is printed there.
   ctx.beginPath();
   ctx.rect(poster.x, poster.y, poster.width, poster.height);
   ctx.rect(map.x, map.y, map.width, map.height);
@@ -70,7 +70,7 @@ export async function drawDecor(ctx: CanvasRenderingContext2D, s: Settings, post
   ctx.fill('evenodd');
 
   // Neatline: a single rule, or a thin inner and heavy outer rule like engraved maps.
-  ctx.strokeStyle = s.palette.label;
+  ctx.strokeStyle = P.textColor;
   const bw = Math.max(0.5, pt(P.borderWidth));
   const borderOut = P.border === 'double' ? bw * 6.5 : P.border === 'single' ? bw : 0;
   if (P.border !== 'none') {
@@ -83,7 +83,7 @@ export async function drawDecor(ctx: CanvasRenderingContext2D, s: Settings, post
     ctx.strokeRect(map.x - gap - bw * 1.25, map.y - gap - bw * 1.25, map.width + 2 * gap + bw * 2.5, map.height + 2 * gap + bw * 2.5);
   }
 
-  ctx.fillStyle = s.palette.label;
+  ctx.fillStyle = P.textColor;
   const alignX = (a: 'left' | 'center' | 'right') => (a === 'left' ? map.x : a === 'right' ? map.x + map.width : poster.x + poster.width / 2);
 
   // Title and subtitle, centred on their ink between the poster's top edge and the border.
