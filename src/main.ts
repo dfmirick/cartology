@@ -780,9 +780,9 @@ function lettering(k: PosterTextKey, min: number, max: number, step: number): Co
   ];
 }
 
-type ForceControl = Extract<Control, { type: 'line' | 'labelClass' }>;
+type ForceControl = Extract<Control, { type: 'line' | 'area' | 'labelClass' }>;
 const forcedOff = new Map<ForcePath, string>();
-const forceLabel = (p: ForcePath) => sections.flatMap((s) => s.controls).find((c): c is ForceControl => (c.type === 'line' || c.type === 'labelClass') && c.path === p)?.label ?? p;
+const forceLabel = (p: ForcePath) => sections.flatMap((s) => s.controls).find((c): c is ForceControl => (c.type === 'line' || c.type === 'area' || c.type === 'labelClass') && c.path === p)?.label ?? p;
 
 function enforceForceFloors() {
   const z = map.getZoom();
@@ -1042,13 +1042,14 @@ const sections: Section[] = [
         type: 'area',
         path: 'layers.building',
         label: 'Buildings',
+        force: forceInfo('layers.building'),
         extras: [{ type: 'toggle', path: 'layers.building.houses', label: 'Individual houses' }],
         note: () => {
           const b = settings.layers.building;
-          const floor = b.houses ? 10 : 9;
+          const floor = forceFloor(settings, 'layers.building');
           return (
-            `Showing from zoom ${Math.max(floor, b.minzoom)}` +
-            (b.minzoom < floor ? ` (Min zoom ${b.minzoom} is below the lowest supported, ${floor})` : '') +
+            `Showing from zoom ${b.force ? floor : Math.max(floor, b.minzoom)}` +
+            (!b.force && b.minzoom < floor ? ` (Min zoom ${b.minzoom} is below the lowest supported, ${floor})` : '') +
             '. Houses only exist in zoom-14 data, and zoom 13 has merged blocks. Each zoom below that merges 4× more tiles, and zoom 10 already needs 256 per tile.'
           );
         },

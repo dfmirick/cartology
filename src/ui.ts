@@ -16,7 +16,7 @@ export type Control =
   | { type: 'toggle'; path: Path; label: string; hint?: Hint }
   | { type: 'select'; path: Path; label: string; options: Option[] | (() => Option[]) }
   | { type: 'line'; path: Path; label: string; extras?: Control[]; force?: ForceInfo }
-  | { type: 'area'; path: Path; label: string; note?: Text; extras?: Control[] }
+  | { type: 'area'; path: Path; label: string; note?: Text; extras?: Control[]; force?: ForceInfo }
   | { type: 'text'; path: Path; label: string; placeholder?: Text }
   | { type: 'labelClass'; path: Path; label: string; fonts: () => string[]; force?: ForceInfo }
   | { type: 'labelDefault'; path: Path; fonts: () => string[] }
@@ -431,7 +431,7 @@ export class Panel {
     );
   }
 
-  private areaLayer({ path, label, note, extras = [] }: ControlOf<'area'>) {
+  private areaLayer({ path, label, note, force, extras = [] }: ControlOf<'area'>) {
     return this.layer(
       label,
       [
@@ -452,6 +452,7 @@ export class Panel {
         this.select(`${path}.outlineDash`, 'Line style', DASHES),
         heading('Visibility'),
         this.range(`${path}.minzoom`, 'Min zoom', MIN_ZOOM),
+        ...(force ? [this.force(path, force)] : []),
         ...extras.map((c) => this.control(c)),
         ...(note ? [this.note(note)] : []),
       ],

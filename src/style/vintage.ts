@@ -1,6 +1,6 @@
 import type { ExpressionSpecification, FilterSpecification, LayerSpecification, StyleSpecification, SymbolLayerSpecification } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
-import { POI_GROUPS, type AreaStyle, type Dash, type Detail, type LabelClass, type LineStyle, type PoiGroup, type Settings } from '../settings';
+import { POI_GROUPS, type AreaStyle, type Dash, type Detail, type LineStyle, type PoiGroup, type Settings } from '../settings';
 import { rgb } from '../colors';
 import { labelLook, transformFor, SMALL_CAPS, type LabelKey, type LabelLook } from '../labels/style';
 import { patternId } from './patterns';
@@ -17,7 +17,7 @@ const LABEL_DATA_ZOOM = { city: 10, town: 10, village: 12, suburb: 14, island: 1
 
 type RoadForceKey = keyof typeof ROAD_DATA_ZOOM;
 type LabelForceKey = keyof typeof LABEL_DATA_ZOOM;
-export type ForcePath = `layers.${RoadForceKey}` | `labels.${LabelForceKey}`;
+export type ForcePath = `layers.${RoadForceKey | 'building'}` | `labels.${LabelForceKey}`;
 
 type LayerSource = { source: string; minzoom: number };
 type LineLook = Pick<LineStyle, 'show' | 'color' | 'opacity' | 'dash' | 'minzoom'>;
@@ -36,6 +36,7 @@ export const POINT_LABEL_LAYERS = ['label-capital', 'label-city', 'label-town', 
 export const POI_TEXT_GAP = 0.6;
 export const RUN_COUNT = 12;
 export const FORCE_PATHS = [
+  'layers.building',
   ...Object.keys(ROAD_DATA_ZOOM).map((k) => `layers.${k}`),
   ...Object.keys(LABEL_DATA_ZOOM).map((k) => `labels.${k}`),
 ] as ForcePath[];
@@ -79,14 +80,17 @@ export const waterSizeFactor = (waterClass: string) => WATER_SIZE.find(([classes
 
 export const labelKeyOf = (layerId: string) => layerId.replace('label-', '') as LabelKey;
 
-export function forced(s: Settings, p: ForcePath): LineStyle | LabelClass {
+export function forced(s: Settings, p: ForcePath): { force: boolean } {
   const [group, k] = p.split('.');
-  return group === 'labels' ? s.labels[k as LabelForceKey] : s.layers[k as RoadForceKey];
+  return group === 'labels' ? s.labels[k as LabelForceKey] : s.layers[k as RoadForceKey | 'building'];
 }
+
+const buildingDataZoom = (s: Settings) => (s.layers.building.houses ? MAX_TILE_ZOOM : NATIVE_BUILDING_ZOOM);
 
 export function forceDataZoom(s: Settings, p: ForcePath) {
   const [group, k] = p.split('.');
   if (group === 'labels') return LABEL_DATA_ZOOM[k as LabelForceKey];
+  if (k === 'building') return buildingDataZoom(s);
   return k === 'service' && s.layers.service.driveways ? MAX_TILE_ZOOM : ROAD_DATA_ZOOM[k as RoadForceKey];
 }
 
@@ -202,9 +206,10 @@ function addRunways(d: Draft) {
 
 function addBuildings(d: Draft) {
   const { building } = d.s.layers;
-  const dataZoom = building.houses ? MAX_TILE_ZOOM : NATIVE_BUILDING_ZOOM;
-  if (building.minzoom < dataZoom) {
-    const src = { source: mergedSource(d, 'buildings', dataZoom), minzoom: Math.max(minMergedZoom(dataZoom), building.minzoom) };
+  const dataZoom = buildingDataZoom(d.s);
+  if (building.force || building.minzoom < dataZoom) {
+    const floor = minMergedZoom(dataZoom);
+    const src = { source: mergedSource(d, 'buildings', dataZoom), minzoom: building.force ? floor : Math.max(floor, building.minzoom) };
     addArea(d, 'building', 'building', ['all'], building, { src, outlineLayer: 'building_outline', opaque: true });
   } else addArea(d, 'building', 'building', ['all'], building, { opaque: true });
 }

@@ -110,7 +110,7 @@ export interface Layers {
   county: LineStyle;
   town: LineStyle;
   runway: LineStyle & { taxiways: boolean };
-  building: AreaStyle & { houses: boolean };
+  building: AreaStyle & { houses: boolean; force: boolean };
   pier: AreaStyle;
   limits: AreaStyle;
   landuse: AreaStyle;
@@ -528,7 +528,7 @@ const BASE_LAYERS: Layers = {
   county: line(true, 0.6, { dash: 'dashed' }),
   town: line(true, 0.6, { dash: 'dash-dot', width: 0.8 }),
   runway: { ...line(true, 0.8, { minzoom: 10 }), taxiways: true },
-  building: { ...area(true, 0.55, { outline: true, outlineWidth: 0.4, outlineOpacity: 0.7, minzoom: 13 }), houses: true },
+  building: { ...area(true, 0.55, { outline: true, outlineWidth: 0.4, outlineOpacity: 0.7, minzoom: 13 }), houses: true, force: false },
   pier: area(true, 0.45, { outline: true, outlineWidth: 0.5, outlineOpacity: 0.8, minzoom: 12 }),
   limits: area(false, 0.3, { outline: true, outlineWidth: 0.8, outlineOpacity: 0.7, outlineDash: 'dash-dot' }),
   landuse: area(true, 0.32, { pattern: 'hatch', patternOpacity: 0.14, patternSpacing: 3 }),
