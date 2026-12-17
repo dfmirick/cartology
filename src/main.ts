@@ -3,7 +3,8 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import type { FeatureCollection } from 'geojson';
-import { BUNDLED_FONTS, DEFAULTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type Mode, type PoiGroup, type PosterTextKey, type Settings } from './settings';
+import { TEMPLATES, applyTemplate, closestTemplate, startSettings, templateColours, templateDefaults } from './templates';
+import { BUNDLED_FONTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type Mode, type PoiGroup, type PosterTextKey, type Settings } from './settings';
 import { effective } from './colors';
 import { buildStyle, EMPTY_FC, ORIGINAL_STYLE_URL, type StyleExtras } from './style/vintage';
 import { attachPatterns } from './style/patterns';
@@ -19,7 +20,8 @@ import { posterLayout, drawDecor, currentMonthYear, DEFAULT_ATTRIBUTION, type Re
 import { createFontPicker } from './fontpicker';
 import { families, loadFonts, parseFace, setFaces } from './fonts';
 
-let settings: Settings = loadSettings();
+let settings: Settings = loadSettings(startSettings());
+if (!TEMPLATES[settings.template]) settings.template = closestTemplate(settings);
 const S = () => settings;
 
 const stage = document.getElementById('stage')!;
@@ -462,6 +464,22 @@ function syncModeUI() {
   updateExportInfo();
 }
 
+// --- templates ----------------------------------------------------------------
+const tplButtons = Object.entries(TEMPLATES).map(([name, t]) => {
+  const c = templateColours(name);
+  const b = el(
+    'button',
+    { type: 'button', class: 'tpl', title: t.description, 'aria-pressed': 'false' },
+    el('span', { class: 'tpl-swatch', style: `background:linear-gradient(135deg, ${c.paper} 0 55%, ${c.water} 55% 100%);box-shadow:inset 0 0 0 1px ${c.ink}` }),
+    el('span', { class: 'tpl-name' }, name),
+  ) as HTMLButtonElement;
+  // Re-picking the current template does nothing; "Reset all settings" in the Save menu returns to it.
+  b.onclick = () => settings.template !== name && setSettings(applyTemplate(settings, name));
+  return b;
+});
+document.getElementById('templates')!.append(el('h2', { class: 'panel-group' }, 'Template'), el('div', { class: 'tpl-grid' }, ...tplButtons));
+const syncTemplates = () => tplButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(Object.keys(TEMPLATES)[i] === settings.template)));
+
 // --- foot: Import, then Save and Export, each with a menu ----------------------------------
 type MenuItem = { label: string; checked?: boolean; disabled?: boolean; run: () => void } | 'sep';
 
@@ -578,7 +596,7 @@ const save = split(false, 'More save options', () => {
     },
     {
       label: 'Reset all settings…',
-      run: () => confirm('Reset all settings to defaults?') && setSettings({ ...structuredClone(DEFAULTS), view: settings.view }),
+      run: () => confirm(`Reset all settings to the ${settings.template} template?`) && setSettings({ ...structuredClone(templateDefaults(settings.template)), view: settings.view }),
     },
   ];
 });
@@ -635,8 +653,11 @@ exp.main.onclick = async () => {
 document.getElementById('panel-foot')!.append(footStatus, el('div', { class: 'foot-buttons' }, importBtn, save.wrap, exp.wrap), jsonFile);
 
 function setSettings(next: Settings) {
+  const known = !!TEMPLATES[(next as Partial<Settings>).template ?? ''];
   settings = withDefaults(next);
+  if (!known) settings.template = closestTemplate(settings); // presets and files from before templates were recorded
   panel.refresh();
+  syncTemplates();
   map.jumpTo({ center: settings.view.center, zoom: settings.view.zoom, bearing: settings.view.bearing });
   apply('all');
 }
@@ -1023,10 +1044,11 @@ const panel = new Panel(
   document.getElementById('panel-body')!,
   S,
   (_path, kind) => apply(kind),
-  () => DEFAULTS,
+  () => templateDefaults(settings.template),
   E,
 );
 panel.build(sections);
+syncTemplates();
 syncModeUI();
 
 apply('init');

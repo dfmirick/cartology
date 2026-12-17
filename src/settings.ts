@@ -167,6 +167,7 @@ export type Mode = 'original' | 'vintage' | 'preview';
 export interface Settings {
   mode: Mode;
   previewQuality: Quality; // on-screen pixel ratio; exports always render at full size
+  template: string; // the built-in template these settings started from; resets return to its values
   palette: Palette;
   adjust: Adjust; // global colour adjustments (colors.ts)
   water: {
@@ -584,6 +585,8 @@ const FOOTER_TEXT: PosterText = { ...FOLLOW, font: 'IM Fell English', bold: fals
 export const DEFAULTS: Settings = {
   mode: 'vintage',
   previewQuality: 1,
+  // These base defaults are the Boston 1875 look; new users start from Ink Trace instead (templates.ts).
+  template: 'Boston 1875',
   palette: { ...THEMES['Sepia 1875'].palette },
   adjust: { brightness: 0, contrast: 0, saturation: 0, hue: 0, warmth: 0, fade: 0 },
   water: {
@@ -760,12 +763,18 @@ function upgradeLabels(saved: any) {
   set('poi', lb.poiFont, true);
 }
 
-export function loadSettings(): Settings {
+/** The saved settings, or a copy of `start` on the first visit. */
+export function loadSettings(start: Settings = DEFAULTS): Settings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return withDefaults(JSON.parse(raw));
+    if (raw) {
+      const saved = JSON.parse(raw);
+      const s = withDefaults(saved);
+      if (!saved.template) s.template = ''; // saved before templates were recorded; the caller works it out
+      return s;
+    }
   } catch {}
-  return structuredClone(DEFAULTS);
+  return structuredClone(start);
 }
 
 export function saveSettings(s: Settings) {

@@ -36,13 +36,13 @@ const PLAN_BOUNDARY = { color: '#5e4c37', opacity: 0.85, dash: 'dash-dot' as con
 
 export const TEMPLATES: Record<string, Template> = {
   'Boston 1875': {
-    description: 'The reference map: sepia paper, dense shoreline rings, uppercase serif towns.',
+    description: 'The reference map, with sepia paper, dense shoreline rings and uppercase serif towns.',
     theme: THEMES['Sepia 1875'],
     settings: {},
   },
 
   'Admiralty Chart': {
-    description: 'Coastal survey: many even rings far offshore, quiet land, italic water names.',
+    description: 'A coastal survey with many even rings far offshore, quiet land and italic water names.',
     theme: THEMES['Nautical Chart'],
     settings: {
       water: { spacing: 1.5, growth: 1.012, rings: 80, falloff: 0.55, opacity: 0.8, lineWidth: 0.35, jitter: 0.1 },
@@ -71,7 +71,7 @@ export const TEMPLATES: Record<string, Template> = {
   },
 
   Blueprint: {
-    description: 'Light ink on blue paper: outlines instead of fills, even rings, no wobble.',
+    description: 'Light ink on blue paper, with outlines instead of fills, even rings and no wobble.',
     theme: THEMES['Faded Blueprint'],
     settings: {
       water: { spacing: 3, growth: 1, rings: 18, falloff: 0.4, lineWidth: 0.35, jitter: 0, shoreWidth: 0.8 },
@@ -128,7 +128,7 @@ export const TEMPLATES: Record<string, Template> = {
   },
 
   'Ink Trace': {
-    description: 'A pen tracing on vellum: black outlines only, no tints, hand-wobbled rings.',
+    description: 'A pen tracing on vellum, with black outlines only, no tints and hand-wobbled rings.',
     theme: INK_TRACE,
     settings: {
       water: { fillOpacity: 0, spacing: 2, growth: 1.04, rings: 32, falloff: 0.9, lineWidth: 0.35, shoreWidth: 0.9, jitter: 0.35 },
@@ -159,7 +159,7 @@ export const TEMPLATES: Record<string, Template> = {
   },
 
   'Town Plan': {
-    description: 'A suburban town plan: black streets, grey house blocks, sepia dash-dot town lines, tight fading rings, no title.',
+    description: 'A suburban town plan with black streets, grey house blocks, sepia dash-dot town lines, tight fading rings and no title.',
     theme: TOWN_PLAN,
     settings: {
       water: { spacing: 1.2, growth: 1.05, rings: 22, falloff: 3.3 },
@@ -197,9 +197,14 @@ export const TEMPLATES: Record<string, Template> = {
   },
 };
 
+/** The template new users start from. */
+export const START_TEMPLATE = 'Ink Trace';
+
 /** Applies a template to the defaults, keeping what is about the place and the print rather than the look. */
-export function applyTemplate(current: Settings, t: Template): Settings {
+export function applyTemplate(current: Settings, name: string): Settings {
+  const t = TEMPLATES[name];
   const next = merge(applyTheme(structuredClone(DEFAULTS), t.theme), t.settings);
+  next.template = name;
   next.mode = current.mode;
   next.previewQuality = current.previewQuality;
   next.view = current.view;
@@ -211,4 +216,46 @@ export function applyTemplate(current: Settings, t: Template): Settings {
   next.poster.credits.text = current.poster.credits.text;
   next.poster.date.text = current.poster.date.text;
   return next;
+}
+
+const cache = new Map<string, Settings>();
+/** What a reset returns to: the template's own values on the base defaults (unknown names fall back to the base). */
+export function templateDefaults(name: string): Settings {
+  if (!TEMPLATES[name]) return DEFAULTS;
+  if (!cache.has(name)) cache.set(name, applyTemplate(structuredClone(DEFAULTS), name));
+  return cache.get(name)!;
+}
+
+/** First-visit settings: the base defaults with the starting template applied. */
+export function startSettings(): Settings {
+  return structuredClone(templateDefaults(START_TEMPLATE));
+}
+
+/** The colours a template's swatch shows: paper, water, and the ink of its lines and labels. */
+export function templateColours(name: string): { paper: string; water: string; ink: string } {
+  const p = TEMPLATES[name].theme.palette;
+  return { paper: p.paper, water: p.water, ink: p.label };
+}
+
+// The look, not the place or the print: what a template sets.
+const LOOK: (keyof Settings)[] = ['palette', 'adjust', 'water', 'paper', 'layers', 'labels', 'poster'];
+
+function leaves(o: unknown, prefix = '', out = new Map<string, unknown>()) {
+  if (o && typeof o === 'object' && !Array.isArray(o)) for (const [k, v] of Object.entries(o)) leaves(v, `${prefix}.${k}`, out);
+  else out.set(prefix, JSON.stringify(o));
+  return out;
+}
+
+/** The template whose values the settings share most, for settings saved without one. */
+export function closestTemplate(s: Settings): string {
+  const mine = leaves(Object.fromEntries(LOOK.map((k) => [k, s[k]])));
+  let best = START_TEMPLATE, bestSame = -1;
+  for (const name of Object.keys(TEMPLATES)) {
+    const d = templateDefaults(name);
+    const theirs = leaves(Object.fromEntries(LOOK.map((k) => [k, d[k]])));
+    let same = 0;
+    for (const [k, v] of mine) if (theirs.get(k) === v) same++;
+    if (same > bestSame) [best, bestSame] = [name, same];
+  }
+  return best;
 }
