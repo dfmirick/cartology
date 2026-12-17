@@ -1,5 +1,6 @@
 // Downloads the bundled period serif fonts (all SIL OFL, from the google/fonts repo)
 // into public/fonts/ttf. MapLibre renders labels straight from them as web fonts.
+// Inter, the panel's own font, goes to public/fonts/ui and stays out of the label font list.
 // More fonts can be added at runtime from the app's Google Fonts search.
 
 import fs from 'node:fs/promises';
@@ -23,6 +24,11 @@ const FONTS = [
   { name: 'Libre Caslon Text Regular', file: 'librecaslontext/LibreCaslonText[wght].ttf' },
   { name: 'Libre Caslon Text Italic', file: 'librecaslontext/LibreCaslonText-Italic[wght].ttf' },
 ];
+// Variable in weight and optical size, so the panel's 400/500/600 and small sizes come from one file each.
+const UI_FONTS = [
+  { name: 'Inter', file: 'inter/Inter[opsz,wght].ttf' },
+  { name: 'Inter-Italic', file: 'inter/Inter-Italic[opsz,wght].ttf' },
+];
 
 async function fetchFont(file) {
   const local = path.join(CACHE, file.replace(/[\/\[\]]/g, '_'));
@@ -44,3 +50,9 @@ for (const f of FONTS) {
   console.log(f.name);
 }
 await addToManifest(OUT, FONTS.map((f) => f.name));
+
+await fs.mkdir(path.join(OUT, 'ui'), { recursive: true });
+for (const f of UI_FONTS) {
+  await fs.writeFile(path.join(OUT, 'ui', f.name + '.ttf'), await fetchFont(f.file));
+  console.log(f.name);
+}

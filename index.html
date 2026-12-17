@@ -4,16 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Map Art</title>
+    <!-- The PNG names its size so browsers that read SVG still pick the SVG. -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   </head>
   <body>
-    <aside id="panel">
-      <header>
-        <h1>Map Art</h1>
-        <button id="collapse" title="Toggle panel">⟨</button>
-      </header>
-      <div id="header-tools"></div>
-      <div id="panel-body"></div>
+    <aside id="panel" aria-label="Map Art settings">
+      <div id="panel-inner">
+        <div id="panel-top"></div>
+        <div id="panel-scroll">
+          <div id="templates"></div>
+          <div id="panel-body"></div>
+        </div>
+        <div id="panel-foot"></div>
+      </div>
     </aside>
+    <div id="show-tile"><button id="show-panel" type="button" aria-label="Show panel" title="Show panel"></button></div>
     <main id="stage">
       <div id="paper"></div>
       <div id="map"></div>

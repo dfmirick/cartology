@@ -1,6 +1,7 @@
 import * as maplibregl from 'maplibre-gl';
 import type { Map as MLMap } from 'maplibre-gl';
 import { el } from './ui';
+import { ICONS, icon } from './icons';
 import type { Rect } from './poster';
 
 interface Hit {
@@ -21,9 +22,9 @@ function limitsOf(hit: Hit): number[][][][] {
 
 /** Nominatim place search (on Enter only, per its usage policy); onPick gets the place and a zoom that fits it in the frame. */
 export function createSearch(map: MLMap, getFrame: () => Rect, stage: HTMLElement, onPick: (name: string, at: [number, number], zoom: number, limits: number[][][][]) => void): HTMLElement {
-  const input = el('input', { type: 'search', placeholder: 'Search a place and press Enter…', 'aria-label': 'Search a place' }) as HTMLInputElement;
+  const input = el('input', { type: 'search', placeholder: 'Search a place, then Enter', 'aria-label': 'Search a place' }) as HTMLInputElement;
   const results = el('ul', { class: 'search-results', hidden: '' });
-  const form = el('form', { class: 'search' }, input, results);
+  const form = el('form', { class: 'search', role: 'search' }, el('label', { class: 'search-field' }, icon(ICONS.search), input), results);
 
   const close = () => results.setAttribute('hidden', '');
 

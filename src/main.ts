@@ -3,8 +3,7 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import type { FeatureCollection } from 'geojson';
-import { TEMPLATES, applyTemplate } from './templates';
-import { BUNDLED_FONTS, DEFAULTS, DETAILS, POI_GROUPS, THEMES, applyTheme, exportPixels, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type Mode, type PoiGroup, type Quality, type Settings } from './settings';
+import { BUNDLED_FONTS, DEFAULTS, DETAILS, POI_GROUPS, THEMES, applyTheme, exportPixels, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type Mode, type PoiGroup, type Settings } from './settings';
 import { effective } from './colors';
 import { buildStyle, EMPTY_FC, ORIGINAL_STYLE_URL, type StyleExtras } from './style/vintage';
 import { attachPatterns } from './style/patterns';
@@ -12,7 +11,8 @@ import { registerTileProtocols } from './style/tiles';
 import { fitLabels } from './labels/fit';
 import { WaterPreview, type Corners } from './waterlines/render';
 import { drawGrain } from './paper';
-import { Panel, el, setPath, type ChangeKind, type Control, type Section } from './ui';
+import { Panel, el, numberBox, row, selectBox, setPath, type ChangeKind, type Control, type Section } from './ui';
+import { ICONS, MATERIAL, icon, materialIcon } from './icons';
 import { download, maxCanvasDim, renderPoster } from './export';
 import { createSearch } from './search';
 import { posterLayout, drawDecor, currentMonthYear, DEFAULT_ATTRIBUTION, type Rect } from './poster';
@@ -64,23 +64,84 @@ const map = new maplibregl.Map({
 attachPatterns(map);
 if (import.meta.env.DEV) Object.assign(window, { __map: map });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), 'top-right');
+// The credit starts closed, as just its ⓘ button. MapLibre opens it once the credit text loads (and closes it
+// only on the first drag), so close it the first time it opens; the button still opens it.
+const attrib = map.getContainer().querySelector<HTMLElement>('.maplibregl-ctrl-attrib');
+if (attrib) {
+  const shut = new MutationObserver(() => {
+    if (!attrib.classList.contains('maplibregl-compact-show')) return;
+    attrib.classList.remove('maplibregl-compact-show');
+    shut.disconnect();
+  });
+  shut.observe(attrib, { attributes: true, attributeFilter: ['class'] });
+  // Its button folds the credit open out of the button and shut back into it, like the panel: the box grows or
+  // shrinks from its left edge, the credit stays put beside the button and is clipped, and it fades in or out.
+  const details = attrib as HTMLDetailsElement;
+  const inner = attrib.querySelector<HTMLElement>('.maplibregl-ctrl-attrib-inner')!;
+  const rootStyle = getComputedStyle(document.documentElement);
+  const fold = { duration: parseFloat(rootStyle.getPropertyValue('--fold')) * 1000, easing: rootStyle.getPropertyValue('--move-ease').trim(), fill: 'forwards' as const };
+  const setShown = (show: boolean) => {
+    attrib.classList.toggle('maplibregl-compact-show', show);
+    details.open = show;
+    return [`${attrib.offsetWidth}px`, `${attrib.offsetHeight}px`];
+  };
+  let folding: Animation[] = [];
+  attrib.addEventListener('click', (e) => {
+    if (!(e.target as Element).closest('.maplibregl-ctrl-attrib-button') || !attrib.classList.contains('maplibregl-compact')) return;
+    e.preventDefault(); // stands in for the summary's own toggle and MapLibre's
+    e.stopPropagation();
+    const opening = !attrib.classList.contains('maplibregl-compact-show');
+    // Start from wherever it is, even part-way through a fold the other way.
+    const from = [`${attrib.offsetWidth}px`, `${attrib.offsetHeight}px`];
+    const fromOpacity = attrib.classList.contains('folding') ? getComputedStyle(inner).opacity : opening ? '0' : '1';
+    folding.forEach((a) => a.cancel());
+    attrib.classList.remove('folding');
+    inner.style.width = '';
+    const shutSize = setShown(false);
+    const openSize = setShown(true); // the fold runs in the open state, whichever way it goes
+    const to = opening ? openSize : shutSize;
+    inner.style.width = `${inner.getBoundingClientRect().width}px`; // unrounded, or the last word wraps
+    attrib.classList.add('folding');
+    const box = attrib.animate({ width: [from[0], to[0]], height: [from[1], to[1]] }, fold);
+    folding = [box, inner.animate({ opacity: [fromOpacity, opening ? '1' : '0'] }, fold)];
+    box.onfinish = () => {
+      if (folding[0] !== box) return; // a later click has taken over
+      attrib.classList.remove('folding');
+      inner.style.width = '';
+      if (!opening) setShown(false);
+      folding.forEach((a) => a.cancel());
+      folding = [];
+    };
+  }, true);
+}
 map.touchPitch.disable();
 map.dragRotate.disable();
 
 // --- poster frame ---------------------------------------------------------
-const posterNow = () => posterLayout(settings, stage.clientWidth, stage.clientHeight);
+// The map runs under the floating panel; the poster is centred in the space to its right,
+// and stays there while the panel is hidden so the framing never jumps.
+const cssPx = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+const GAP = cssPx('--gap');
+const DEFAULT_PANEL_W = cssPx('--panel-w'); // styles.css; the panel's right edge can be dragged wider or narrower
+let panelEdge = GAP + DEFAULT_PANEL_W; // the panel's left offset plus its width
+// On a narrow screen, too little room is left beside the panel: centre on the whole stage instead.
+const panelInset = () => (stage.clientWidth - panelEdge < 320 ? 0 : panelEdge);
+const posterNow = () => {
+  const off = panelInset();
+  const l = posterLayout(settings, stage.clientWidth - off, stage.clientHeight);
+  return { ...l, map: { ...l.map, x: l.map.x + off }, poster: { ...l.poster, x: l.poster.x + off } };
+};
 const frameRect = () => posterNow().map;
 
 function layoutFrame() {
   const { poster, map } = posterNow();
-  // Preview frames the whole poster; Styled frames the map area.
+  // Only Preview shows the frame (styles.css), around the whole poster; Original and Styled show the map unframed.
   const f = settings.mode === 'preview' ? poster : map;
   Object.assign(frameEl.style, {
     left: `${f.x}px`,
     top: `${f.y}px`,
     width: `${f.width}px`,
     height: `${f.height}px`,
-    display: settings.export.showFrame || settings.mode === 'preview' ? 'block' : 'none',
   });
 }
 
@@ -216,44 +277,166 @@ map.on('moveend', () => {
   requestFit();
 });
 
-new ResizeObserver(() => {
+function relayout() {
   map.resize();
   layoutFrame();
   drawPreviewGrain();
   drawPreviewDecor();
   requestFit();
-}).observe(stage);
+}
+new ResizeObserver(relayout).observe(stage);
 
-// --- header: search, view mode, resolution, zoom ----------------------------
-const header = document.getElementById('header-tools')!;
-// Puts the searched place at the frame centre, or offset toward the edges if enabled (the frame is centred on the stage).
+// --- panel width: drag the panel's right edge; double-click it, or reload, for the default ---------
+const PANEL_MIN = 240;
+const panelMax = () => Math.max(PANEL_MIN, Math.min(560, window.innerWidth / 2));
+const panelResize = el('div', { class: 'panel-resize', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Panel width', tabindex: '0', title: 'Drag to resize. Double-click for the default width.' });
+let relayoutQueued = false;
+let appliedInset: number | null = null; // the frame's inset as last laid out; null until the first layout
+function setPanelWidth(w: number) {
+  const width = Math.round(Math.min(panelMax(), Math.max(PANEL_MIN, w)));
+  document.documentElement.style.setProperty('--panel-w', `${width}px`);
+  panelEdge = GAP + width;
+  panelResize.setAttribute('aria-valuenow', String(width));
+  panelResize.setAttribute('aria-valuemin', String(PANEL_MIN));
+  panelResize.setAttribute('aria-valuemax', String(Math.round(panelMax())));
+  // The frame re-centres beside the panel, once per frame while dragging.
+  if (!relayoutQueued) {
+    relayoutQueued = true;
+    requestAnimationFrame(() => {
+      relayoutQueued = false;
+      relayout();
+      // The frame's centre moves by half the change in inset; pan the map with it so the same place stays framed.
+      const inset = panelInset();
+      if (appliedInset !== null && inset !== appliedInset) map.panBy([(appliedInset - inset) / 2, 0], { animate: false });
+      appliedInset = inset;
+    });
+  }
+}
+document.getElementById('panel')!.append(panelResize);
+localStorage.removeItem('map-art:panel-width'); // widths were once remembered; each load now starts at the default
+setPanelWidth(DEFAULT_PANEL_W);
+panelResize.onpointerdown = (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  panelResize.setPointerCapture(e.pointerId);
+  document.body.classList.add('resizing-panel');
+  const grab = e.clientX - panelEdge; // keep the pointer where it took hold of the edge
+  panelResize.onpointermove = (m) => setPanelWidth(m.clientX - grab - GAP);
+  panelResize.onpointerup = panelResize.onpointercancel = () => {
+    panelResize.onpointermove = panelResize.onpointerup = panelResize.onpointercancel = null;
+    document.body.classList.remove('resizing-panel');
+  };
+};
+panelResize.ondblclick = () => setPanelWidth(DEFAULT_PANEL_W);
+panelResize.onkeydown = (e) => {
+  const step = e.shiftKey ? 40 : 10;
+  const w = panelEdge - GAP;
+  if (e.key === 'ArrowLeft') setPanelWidth(w - step);
+  else if (e.key === 'ArrowRight') setPanelWidth(w + step);
+  else if (e.key === 'Home') setPanelWidth(PANEL_MIN);
+  else if (e.key === 'End') setPanelWidth(panelMax());
+  else return;
+  e.preventDefault();
+};
+window.addEventListener('resize', () => setPanelWidth(panelEdge - GAP));
+
+// The panel's scrollbar runs over the edge's dots, so they hide while it shows: always, when the system
+// draws scrollbars that take room and the panel overflows; otherwise (overlay scrollbars) while it scrolls.
+{
+  const scroller = document.getElementById('panel-scroll')!;
+  let scrolling = false;
+  let scrollTimer = 0;
+  const update = () => panelResize.classList.toggle('scrollbar-shown', scrolling || scroller.offsetWidth > scroller.clientWidth);
+  scroller.addEventListener('scroll', () => {
+    scrolling = true;
+    clearTimeout(scrollTimer);
+    scrollTimer = window.setTimeout(() => { scrolling = false; update(); }, 1000); // overlay scrollbars fade about a second after scrolling stops
+    update();
+  }, { passive: true });
+  new ResizeObserver(update).observe(scroller); // a classic scrollbar coming or going changes its content box
+  update();
+}
+
+
+// --- top of the panel: hide button, search, view mode -------------------------
+// Puts the searched place at the frame centre, or offset toward the edges if enabled.
 function showTarget(zoom?: number) {
   const t = settings.target;
   if (!t.at) return;
   const m = frameRect();
-  const offset: [number, number] = t.offset ? [(t.right / 100) * (m.width / 2), (-t.up / 100) * (m.height / 2)] : [0, 0];
+  const c = posterNow().map;
+  // Offsets are measured from the frame's centre; the frame sits right of the panel, not at the stage centre.
+  const fx = c.x + c.width / 2 - stage.clientWidth / 2, fy = c.y + c.height / 2 - stage.clientHeight / 2;
+  const offset: [number, number] = t.offset ? [fx + (t.right / 100) * (m.width / 2), fy + (-t.up / 100) * (m.height / 2)] : [fx, fy];
   if (zoom === undefined) map.easeTo({ center: t.at, offset, duration: 0 });
   else map.flyTo({ center: t.at, zoom, offset, bearing: map.getBearing(), duration: 1400 });
 }
 
-header.append(
-  createSearch(map, frameRect, stage, (name, at, zoom, limits) => {
-    settings.labels.searchedName = name;
-    settings.target.at = at;
-    settings.target.limits = limits;
-    showTarget(zoom);
-    panel.refresh();
-    apply('style');
-  }),
-);
+const top = document.getElementById('panel-top')!;
+const hideBtn = el('button', { type: 'button', class: 'hide-panel', 'aria-label': 'Hide panel', title: 'Hide panel' }, materialIcon(MATERIAL.map, 16)) as HTMLButtonElement;
+const showBtn = document.getElementById('show-panel') as HTMLButtonElement;
+showBtn.append(materialIcon(MATERIAL.map, 16));
+
+// The panel folds up into the show tile (styles.css); the tile, and focus, take over once it has.
+const panelEl = document.getElementById('panel') as HTMLElement;
+// The hide and show buttons stand in for one button, but the browser moves :hover to the one taking over only
+// a frame after they swap, when the fold is already over: it showed plain, then faded its hover in afresh.
+// Clicked under the pointer, the button taking over holds the hover look until the pointer really leaves it.
+let held: HTMLElement | null = null;
+function release(e?: PointerEvent) {
+  if (!held) return;
+  if (e) {
+    const r = held.getBoundingClientRect();
+    if (e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom) return;
+  }
+  held.classList.remove('held');
+  held = null;
+  document.removeEventListener('pointermove', release);
+}
+function setCollapsed(collapsed: boolean) {
+  const from = collapsed ? hideBtn : showBtn, to = collapsed ? showBtn : hideBtn;
+  const hovered = from.matches(':hover') || from === held;
+  release();
+  if (hovered) {
+    held = to;
+    to.classList.add('held');
+    document.addEventListener('pointermove', release);
+  }
+  document.body.classList.add('panel-folding');
+  document.body.classList.toggle('collapsed', collapsed);
+  showBtn.inert = !collapsed;
+  if (!collapsed) {
+    panelEl.inert = false;
+    hideBtn.focus();
+  }
+}
+panelEl.addEventListener('transitionend', (e) => {
+  if (e.target !== panelEl || e.propertyName !== 'width') return;
+  document.body.classList.remove('panel-folding');
+  if (!document.body.classList.contains('collapsed')) return;
+  panelEl.inert = true; // only now, so the hide button keeps its hover look while the panel folds
+  showBtn.focus();
+});
+showBtn.inert = true;
+hideBtn.onclick = () => setCollapsed(true);
+showBtn.onclick = () => setCollapsed(false);
+
+const search = createSearch(map, frameRect, stage, (name, at, zoom, limits) => {
+  settings.labels.searchedName = name;
+  settings.target.at = at;
+  settings.target.limits = limits;
+  showTarget(zoom);
+  panel.refresh();
+  apply('style');
+});
 
 const MODES: [Mode, string, string][] = [
   ['original', 'Original', 'OpenFreeMap’s standard style, without any of the settings below'],
   ['vintage', 'Styled', 'Your style on the full live map'],
-  ['preview', 'Preview', 'Exactly what will be exported: only the poster, labels fitted inside the frame'],
+  ['preview', 'Preview', 'Exactly what will be exported. Only the poster, with labels fitted inside the frame'],
 ];
 const modeButtons = MODES.map(([m, label, title]) => {
-  const b = el('button', { type: 'button', title }, label) as HTMLButtonElement;
+  const b = el('button', { type: 'button', title, 'aria-pressed': 'false' }, label) as HTMLButtonElement;
   b.onclick = () => {
     if (settings.mode === m) return;
     settings.mode = m;
@@ -261,86 +444,194 @@ const modeButtons = MODES.map(([m, label, title]) => {
   };
   return b;
 });
-const qualitySel = el(
-  'select',
-  { title: 'Preview resolution. Exports always render at full print size.' },
-  ...([
-    [0.5, 'Low (0.5×)'],
-    [0.75, 'Medium (0.75×)'],
-    [1, 'Standard (1×)'],
-    [2, 'Sharp (2×)'],
-  ] as const).map(([v, l]) => el('option', { value: v }, l)),
-) as HTMLSelectElement;
-qualitySel.onchange = () => {
-  settings.previewQuality = +qualitySel.value as Quality;
-  apply('quality');
-};
-const zoomBox = el('input', { type: 'number', class: 'zoom-box', min: 0, max: 22, step: 0.1 }) as HTMLInputElement;
-const syncZoom = () => {
-  if (document.activeElement !== zoomBox) zoomBox.value = map.getZoom().toFixed(2);
-};
-map.on('zoom', syncZoom);
-syncZoom();
-zoomBox.oninput = () => {
-  const z = parseFloat(zoomBox.value);
-  if (Number.isFinite(z)) map.jumpTo({ zoom: Math.max(0, Math.min(22, z)) });
-};
-zoomBox.onblur = syncZoom;
-zoomBox.onkeydown = (e) => e.key === 'Enter' && zoomBox.blur();
 
-header.append(
-  el(
-    'div',
-    { class: 'header-row' },
-    el('div', { class: 'segmented', role: 'group', 'aria-label': 'View mode' }, ...modeButtons),
-    el('label', { class: 'inline' }, 'Resolution', qualitySel),
-    el('label', { class: 'inline', title: 'Exact map zoom; type a value or use the arrows' }, 'Zoom', zoomBox),
-  ),
-);
+top.append(el('div', { class: 'top-row' }, hideBtn, el('div', { class: 'searchbox' }, search)), el('div', { class: 'segmented', role: 'group', 'aria-label': 'View mode' }, ...modeButtons));
 
 function syncModeUI() {
-  modeButtons.forEach((b, i) => b.classList.toggle('active', MODES[i][0] === settings.mode));
-  qualitySel.value = String(settings.previewQuality);
-  document.body.classList.toggle('original', settings.mode === 'original');
+  modeButtons.forEach((b, i) => {
+    const on = MODES[i][0] === settings.mode;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+  // Original ignores every setting, so they, the templates, Save and Export are all off.
+  const original = settings.mode === 'original';
+  document.body.classList.toggle('original', original);
+  for (const id of ['panel-scroll', 'panel-foot']) (document.getElementById(id) as HTMLElement).inert = original;
   document.body.classList.toggle('preview', settings.mode === 'preview');
+  updateExportInfo();
 }
 
-// --- panel ----------------------------------------------------------------
-const exportInfo = el('div', { class: 'export-info' });
-const exportBtn = el('button', { class: 'primary' }, 'Export PNG') as HTMLButtonElement;
-const exportStatus = el('div', { class: 'export-status' });
+// --- foot: Import, then Save and Export, each with a menu ----------------------------------
+type MenuItem = { label: string; checked?: boolean; disabled?: boolean; run: () => void } | 'sep';
+
+let openMenu: (() => void) | null = null;
+document.addEventListener('pointerdown', (e) => openMenu && !(e.target as Element).closest('.split') && openMenu());
+
+/** A button with a caret that opens a small menu above it. */
+function split(primary: boolean, caretLabel: string, items: () => MenuItem[]) {
+  const main = el('button', { type: 'button', class: 'split-main' }) as HTMLButtonElement;
+  const caret = el('button', { type: 'button', class: 'split-caret', 'aria-label': caretLabel, title: caretLabel, 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon(ICONS.up)) as HTMLButtonElement;
+  const list = el('div', { class: 'menu', role: 'menu' });
+  let isOpen = false;
+  const wrap = el('div', { class: primary ? 'split primary' : 'split' }, main, caret, list);
+  // The menu fades in and out with the .open class; closed, it is hidden from clicks and focus.
+  const close = (focus = false) => {
+    isOpen = false;
+    list.classList.remove('open');
+    caret.setAttribute('aria-expanded', 'false');
+    openMenu = null;
+    if (focus) caret.focus();
+  };
+  caret.onclick = () => {
+    if (isOpen) return close();
+    openMenu?.();
+    list.replaceChildren(
+      ...items().map((it) => {
+        if (it === 'sep') return el('div', { class: 'menu-sep', role: 'separator' });
+        const b = el('button', { type: 'button', role: it.checked === undefined ? 'menuitem' : 'menuitemradio', class: 'menu-item', 'aria-checked': it.checked === undefined ? undefined : String(it.checked) }, el('span', {}, it.label), el('span', { class: 'menu-tick' }, ...(it.checked ? [icon(ICONS.check)] : []))) as HTMLButtonElement;
+        b.disabled = !!it.disabled;
+        b.onclick = () => {
+          close(true);
+          it.run();
+        };
+        return b;
+      }),
+    );
+    isOpen = true;
+    list.classList.add('open');
+    caret.setAttribute('aria-expanded', 'true');
+    openMenu = () => close();
+    (list.querySelector('button:not(:disabled)') as HTMLButtonElement | null)?.focus();
+  };
+  list.onkeydown = (e) => {
+    const btns = [...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    const i = btns.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'Escape') close(true);
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      btns[(i + (e.key === 'ArrowDown' ? 1 : btns.length - 1)) % btns.length]?.focus();
+    }
+  };
+  return { wrap, main };
+}
+
+const footStatus = el('div', { class: 'foot-status', role: 'status' });
+let exportMsg = '';
+let exportWarn = '';
+const showStatus = () => {
+  footStatus.replaceChildren(...(exportWarn ? [el('span', { class: 'warn' }, exportWarn)] : []), ...(exportMsg ? [el('span', {}, exportMsg)] : []));
+  footStatus.hidden = !exportWarn && !exportMsg;
+};
+
+// Presets: Save writes to the preset last loaded or saved, or asks for a name.
+const PRESET_KEY = 'map-art:preset';
+let presetName = localStorage.getItem(PRESET_KEY) ?? '';
+const setPreset = (name: string) => {
+  presetName = name;
+  localStorage.setItem(PRESET_KEY, name);
+  syncSave();
+};
+function savePreset(name: string) {
+  const presets = loadPresets();
+  presets[name] = structuredClone(settings);
+  savePresets(presets);
+  setPreset(name);
+  exportMsg = `Saved “${name}”`;
+  showStatus();
+}
+function saveAs() {
+  const name = prompt('Preset name', presetName || 'My map')?.trim();
+  if (name) savePreset(name);
+}
+const jsonFile = el('input', { type: 'file', accept: '.json,application/json', hidden: '' }) as HTMLInputElement;
+jsonFile.onchange = async () => {
+  const f = jsonFile.files?.[0];
+  if (!f) return;
+  try {
+    setSettings(JSON.parse(await f.text()));
+    exportMsg = `Imported “${f.name}”`;
+    showStatus();
+  } catch {
+    alert('Could not read that preset file.');
+  }
+  jsonFile.value = '';
+};
+const save = split(false, 'More save options', () => {
+  const names = Object.keys(loadPresets()).sort();
+  return [
+    { label: 'Save as new preset…', run: saveAs },
+    ...(names.length ? ['sep' as const, ...names.map((n): MenuItem => ({ label: `Load ${n}`, checked: n === presetName, run: () => (setSettings(loadPresets()[n]), setPreset(n)) }))] : []),
+    'sep',
+    { label: 'Download JSON', run: () => download(new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' }), 'map-preset.json') },
+    'sep',
+    {
+      label: presetName ? `Delete “${presetName}”…` : 'Delete preset…',
+      disabled: !presetName,
+      run: () => {
+        if (!confirm(`Delete preset “${presetName}”?`)) return;
+        const presets = loadPresets();
+        delete presets[presetName];
+        savePresets(presets);
+        setPreset('');
+      },
+    },
+    {
+      label: 'Reset all settings…',
+      run: () => confirm('Reset all settings to defaults?') && setSettings({ ...structuredClone(DEFAULTS), view: settings.view }),
+    },
+  ];
+});
+save.main.textContent = 'Save';
+save.main.onclick = () => (presetName && loadPresets()[presetName] ? savePreset(presetName) : saveAs());
+function syncSave() {
+  save.main.title = presetName && loadPresets()[presetName] ? `Save to “${presetName}”` : 'Save as a new preset';
+}
+syncSave();
+const importBtn = el('button', { type: 'button', class: 'foot-btn', title: 'Import a saved config (JSON)', 'aria-label': 'Import a saved config' }, materialIcon(MATERIAL.upload)) as HTMLButtonElement;
+importBtn.onclick = () => jsonFile.click();
+
+const exp = split(true, 'Export format', () => []);
 const maxDim = maxCanvasDim();
+let exporting = false;
 
 function updateExportInfo() {
   const { width, height } = exportPixels(settings);
-  const mp = ((width * height) / 1e6).toFixed(1);
   const over = width > maxDim || height > maxDim;
-  exportInfo.innerHTML =
-    `Output: <b>${width} × ${height}px</b> (${mp} MP)` +
-    (settings.mode === 'original' ? '<br><i>Original map style will be exported</i>' : '') +
-    (over ? `<br><span class="warn">Exceeds GPU limit of ${maxDim}px per side</span>` : '');
-  exportBtn.disabled = over;
+  exp.main.textContent = 'Export';
+  exp.main.title = 'Export as PNG';
+  exp.main.disabled = over || exporting;
+  exportWarn = over ? `${width} × ${height} px is over this GPU’s ${maxDim} px limit; lower the size or DPI.` : '';
+  showStatus();
 }
 
-exportBtn.onclick = async () => {
-  exportBtn.disabled = true;
+exp.main.onclick = async () => {
+  exporting = true;
+  updateExportInfo();
   const f = frameRect();
   const t0 = performance.now();
   try {
     // Labels are fitted from what's on screen now, so the export matches Preview.
     const labels = settings.mode === 'original' ? undefined : await fitLabels(map, f, E());
-    const blob = await renderPoster(settings, posterNow(), (m) => (exportStatus.textContent = m), labels);
+    // The export map is centred on its area, which sits right of the panel, not on the stage centre the saved view holds.
+    const layout = posterNow();
+    const a = settings.mode === 'original' ? layout.poster : layout.map;
+    const c = map.unproject([a.x + a.width / 2, a.y + a.height / 2]);
+    const view = { ...settings.view, center: [c.lng, c.lat] as [number, number] };
+    const blob = await renderPoster({ ...settings, view }, layout, (m) => ((exportMsg = m), showStatus()), labels);
     const { width, height } = exportPixels(settings);
     const e = settings.export;
     download(blob, `map-${e.width}x${e.height}${e.unit}-${e.dpi}dpi-${width}x${height}.png`);
-    exportStatus.textContent = `Done in ${((performance.now() - t0) / 1000).toFixed(1)}s (${(blob.size / 1e6).toFixed(1)} MB)`;
+    exportMsg = `Done in ${((performance.now() - t0) / 1000).toFixed(1)} s (${(blob.size / 1e6).toFixed(1)} MB)`;
   } catch (err) {
     console.error(err);
-    exportStatus.textContent = `Export failed: ${(err as Error).message}`;
+    exportMsg = `Export failed. ${(err as Error).message}`;
   } finally {
+    exporting = false;
     updateExportInfo();
   }
 };
+
+document.getElementById('panel-foot')!.append(footStatus, el('div', { class: 'foot-buttons' }, importBtn, save.wrap, exp.wrap), jsonFile);
 
 function setSettings(next: Settings) {
   settings = withDefaults(next);
@@ -349,9 +640,13 @@ function setSettings(next: Settings) {
   apply('all');
 }
 
-// Applies a colour theme to the palette and every layer's colours.
+// --- custom controls ------------------------------------------------------------
+// Applies a colour theme to the palette and every layer's colours. Like the templates, the default
+// (the first theme) leads and the rest follow alphabetically.
 function themeControl(): HTMLElement {
-  const sel = el('select', {}, el('option', { value: '' }, 'Choose…'), ...Object.keys(THEMES).map((k) => el('option', { value: k }, k))) as HTMLSelectElement;
+  const [first, ...rest] = Object.keys(THEMES);
+  const names = [first, ...rest.sort((a, b) => a.localeCompare(b))];
+  const sel = el('select', { 'aria-label': 'Theme' }, el('option', { value: '' }, 'Choose…'), ...names.map((k) => el('option', { value: k }, k))) as HTMLSelectElement;
   sel.onchange = () => {
     if (!sel.value) return;
     settings = applyTheme(settings, THEMES[sel.value]);
@@ -359,81 +654,19 @@ function themeControl(): HTMLElement {
     panel.refresh();
     apply('palette');
   };
-  return el('label', { class: 'row select' }, el('span', {}, 'Theme'), sel);
+  return row('Theme', null, selectBox(sel));
 }
 
-function presetControls(): HTMLElement {
-  const templateSel = el(
-    'select',
-    {},
-    el('option', { value: '' }, 'Start from a template…'),
-    ...Object.entries(TEMPLATES).map(([k, t]) => el('option', { value: k, title: t.description }, k)),
-  ) as HTMLSelectElement;
-  templateSel.onchange = () => {
-    const t = TEMPLATES[templateSel.value];
-    templateSel.value = '';
-    if (t) setSettings(applyTemplate(settings, t));
-  };
+// Zooms about the frame centre, which sits right of the panel, so the preview stays centred where the stage centre would drift.
+function zoomAroundFrame(zoom: number) {
+  const f = frameRect();
+  map.easeTo({ zoom, around: map.unproject([f.x + f.width / 2, f.y + f.height / 2]), duration: 0 });
+}
 
-  const savedSel = el('select') as HTMLSelectElement;
-  const fillSaved = () => {
-    const presets = loadPresets();
-    savedSel.replaceChildren(el('option', { value: '' }, 'Saved presets…'), ...Object.keys(presets).sort().map((k) => el('option', { value: k }, k)));
-  };
-  fillSaved();
-  savedSel.onchange = () => {
-    const p = loadPresets()[savedSel.value];
-    if (p) setSettings(p);
-  };
-
-  const saveBtn = el('button', {}, 'Save as…') as HTMLButtonElement;
-  saveBtn.onclick = () => {
-    const name = prompt('Preset name', savedSel.value || 'My map');
-    if (!name) return;
-    const presets = loadPresets();
-    presets[name] = structuredClone(settings);
-    savePresets(presets);
-    fillSaved();
-    savedSel.value = name;
-  };
-  const delBtn = el('button', {}, 'Delete') as HTMLButtonElement;
-  delBtn.onclick = () => {
-    if (!savedSel.value || !confirm(`Delete preset “${savedSel.value}”?`)) return;
-    const presets = loadPresets();
-    delete presets[savedSel.value];
-    savePresets(presets);
-    fillSaved();
-  };
-
-  const exportJson = el('button', {}, 'Download JSON') as HTMLButtonElement;
-  exportJson.onclick = () => download(new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' }), 'map-preset.json');
-  const file = el('input', { type: 'file', accept: '.json,application/json', style: 'display:none' }) as HTMLInputElement;
-  file.onchange = async () => {
-    const f = file.files?.[0];
-    if (!f) return;
-    try {
-      setSettings(JSON.parse(await f.text()));
-    } catch {
-      alert('Could not read that preset file.');
-    }
-    file.value = '';
-  };
-  const importJson = el('button', {}, 'Load JSON') as HTMLButtonElement;
-  importJson.onclick = () => file.click();
-  const reset = el('button', {}, 'Reset all') as HTMLButtonElement;
-  reset.onclick = () => {
-    if (confirm('Reset all settings to defaults?')) setSettings({ ...structuredClone(DEFAULTS), view: settings.view });
-  };
-
-  return el(
-    'div',
-    { class: 'presets' },
-    templateSel,
-    savedSel,
-    el('div', { class: 'btns' }, saveBtn, delBtn),
-    el('div', { class: 'btns' }, exportJson, importJson, reset),
-    file,
-  );
+function zoomControl(): HTMLElement {
+  const { box, sync } = numberBox({ label: 'Map zoom', step: 0.1, places: 2, read: () => map.getZoom(), write: zoomAroundFrame, valid: (z) => z >= 0 && z <= 22 });
+  map.on('zoom', sync);
+  return row('Map zoom', null, box);
 }
 
 const fontTargets = [
@@ -451,7 +684,7 @@ const fontSelect = (path: string, label: string): Control => ({ type: 'select', 
 // Names the last searched place, with a button to stop enlarging it.
 function searchedInfo(): HTMLElement {
   const text = el('span');
-  const clear = el('button', { type: 'button' }, 'Clear') as HTMLButtonElement;
+  const clear = el('button', { type: 'button', class: 'link' }, 'Clear') as HTMLButtonElement;
   clear.onclick = () => {
     settings.labels.searchedName = '';
     panel.refresh();
@@ -484,45 +717,55 @@ const fontPicker: Control = {
     }),
 };
 
-const POSTER = 'Poster', STYLE = 'Map style', SAVED = 'Saved settings';
+// --- sections ---------------------------------------------------------------------
+const unit = () => settings.export.unit;
+const POSTER = 'Poster', STYLE = 'Style';
 const sections: Section[] = [
   {
     group: POSTER,
-    title: 'Size & export',
+    title: 'Size',
+    icon: ICONS.size,
     open: true,
     controls: [
-      { type: 'number', path: 'export.width', label: 'Width', step: 0.25 },
-      { type: 'number', path: 'export.height', label: 'Height', step: 0.25 },
-      { type: 'select', path: 'export.unit', label: 'Unit', options: ['in', 'cm'] },
+      { type: 'number', path: 'export.width', label: 'Width', step: 0.25, unit },
+      { type: 'number', path: 'export.height', label: 'Height', step: 0.25, unit },
+      { type: 'select', path: 'export.unit', label: 'Unit', options: [['in', 'Inches'], ['cm', 'Centimetres']] },
       { type: 'number', path: 'export.dpi', label: 'DPI', min: 36, max: 1200, step: 1 },
-      { type: 'toggle', path: 'export.showFrame', label: 'Show frame' },
-      { type: 'custom', render: () => el('div', { class: 'export-box' }, exportInfo, exportBtn, exportStatus) },
+      { type: 'custom', render: zoomControl },
+      { type: 'select', path: 'previewQuality', label: 'Preview resolution', options: [['0.5', 'Low'], ['0.75', 'Medium'], ['1', 'Standard'], ['2', 'Sharp']] },
+      {
+        type: 'note',
+        text: () => {
+          const { width, height } = exportPixels(settings);
+          return `Exports at ${width} × ${height} px (${((width * height) / 1e6).toFixed(1)} MP) whatever the preview resolution.`;
+        },
+      },
     ],
   },
   {
     group: POSTER,
     title: 'Layout',
+    icon: ICONS.layout,
     controls: [
-      { type: 'note', text: 'Margins, border and text show in Preview and the export; margins print plain white. Lengths are in the poster unit.' },
-      { type: 'heading', text: 'Margins' },
-      { type: 'number', path: 'poster.margins.top', label: 'Top', min: 0, step: 0.1 },
-      { type: 'number', path: 'poster.margins.bottom', label: 'Bottom', min: 0, step: 0.1 },
-      { type: 'number', path: 'poster.margins.left', label: 'Left', min: 0, step: 0.1 },
-      { type: 'number', path: 'poster.margins.right', label: 'Right', min: 0, step: 0.1 },
-      { type: 'heading', text: 'Border' },
-      { type: 'select', path: 'poster.border', label: 'Style', options: ['none', 'single', 'double'] },
-      { type: 'range', path: 'poster.borderWidth', label: 'Weight (pt)', min: 0.25, max: 6, step: 0.05 },
+      { type: 'number', path: 'poster.margins.top', label: 'Top margin', min: 0, step: 0.1, unit },
+      { type: 'number', path: 'poster.margins.bottom', label: 'Bottom margin', min: 0, step: 0.1, unit },
+      { type: 'number', path: 'poster.margins.left', label: 'Left margin', min: 0, step: 0.1, unit },
+      { type: 'number', path: 'poster.margins.right', label: 'Right margin', min: 0, step: 0.1, unit },
+      { type: 'select', path: 'poster.border', label: 'Border', options: ['none', 'single', 'double'] },
+      { type: 'range', path: 'poster.borderWidth', label: 'Border weight', min: 0.25, max: 6, step: 0.05, unit: 'pt' },
       { type: 'color', path: 'poster.textColor', label: 'Border & text' },
-      { type: 'heading', text: 'Searched place position' },
+      { type: 'note', text: 'Margins, border and text show in Preview and the export. Margins print plain white.' },
+      { type: 'heading', text: 'Searched place' },
       { type: 'toggle', path: 'target.offset', label: 'Offset from centre' },
-      { type: 'range', path: 'target.up', label: 'Up (%)', min: -100, max: 100, step: 1 },
-      { type: 'range', path: 'target.right', label: 'Right (%)', min: -100, max: 100, step: 1 },
-      { type: 'note', text: () => (settings.target.at ? 'Percent of the distance from the map centre to its edge; negative moves down or left.' : 'Search for a place first; it will then sit here instead of the centre.') },
+      { type: 'range', path: 'target.up', label: 'Up', min: -100, max: 100, step: 1, unit: '%' },
+      { type: 'range', path: 'target.right', label: 'Right', min: -100, max: 100, step: 1, unit: '%' },
+      { type: 'note', text: () => (settings.target.at ? 'Percent of the distance from the map centre to its edge. Negative values move it down or left.' : 'Search for a place first. It will then sit here instead of the centre.') },
     ],
   },
   {
     group: POSTER,
     title: 'Title & credits',
+    icon: ICONS.title,
     controls: [
       { type: 'heading', text: 'Title' },
       { type: 'toggle', path: 'poster.title.show', label: 'Show' },
@@ -548,14 +791,14 @@ const sections: Section[] = [
   },
   {
     group: STYLE,
-    title: 'Colour & paper',
+    title: 'Background',
+    icon: ICONS.colour,
     controls: [
       { type: 'custom', render: themeControl },
-      { type: 'heading', text: 'Overall adjustments' },
       { type: 'range', path: 'adjust.brightness', label: 'Brightness', min: -1, max: 1, step: 0.01 },
       { type: 'range', path: 'adjust.contrast', label: 'Contrast', min: -1, max: 1, step: 0.01 },
       { type: 'range', path: 'adjust.saturation', label: 'Saturation', min: -1, max: 1, step: 0.01 },
-      { type: 'range', path: 'adjust.hue', label: 'Hue shift', min: -180, max: 180, step: 1 },
+      { type: 'range', path: 'adjust.hue', label: 'Hue shift', min: -180, max: 180, step: 1, unit: '°' },
       { type: 'range', path: 'adjust.warmth', label: 'Warmth', min: -1, max: 1, step: 0.01 },
       { type: 'range', path: 'adjust.fade', label: 'Fade to paper', min: 0, max: 1, step: 0.01 },
       { type: 'heading', text: 'Base colours' },
@@ -563,22 +806,23 @@ const sections: Section[] = [
       { type: 'color', path: 'palette.label', label: 'Labels' },
       { type: 'color', path: 'palette.waterLabel', label: 'Water labels' },
       { type: 'heading', text: 'Paper grain' },
-      { type: 'range', path: 'paper.grain', label: 'Amount', min: 0, max: 1, step: 0.01 },
-      { type: 'range', path: 'paper.grainSize', label: 'Size', min: 0.5, max: 6, step: 0.1 },
+      { type: 'range', path: 'paper.grain', label: 'Grain', min: 0, max: 1, step: 0.01 },
+      { type: 'range', path: 'paper.grainSize', label: 'Grain size', min: 0.5, max: 6, step: 0.1 },
     ],
   },
   {
     group: STYLE,
     title: 'Water',
+    icon: ICONS.water,
     controls: [
-      { type: 'heading', text: 'Fill' },
       { type: 'color', path: 'palette.water', label: 'Tint' },
       { type: 'range', path: 'water.fillOpacity', label: 'Tint opacity', min: 0, max: 1, step: 0.01 },
-      { type: 'toggle', path: 'water.inland', label: 'Lakes, ponds, rivers & docks too' },
+      { type: 'toggle', path: 'water.inland', label: 'Lakes & rivers too' },
+      { type: 'line', path: 'layers.waterway', label: 'Rivers & streams', extras: [{ type: 'toggle', path: 'layers.waterway.intermittent', label: 'Dash seasonal ones' }] },
       { type: 'heading', text: 'Engraved lines' },
-      { type: 'toggle', path: 'water.enabled', label: 'Show' },
-      { type: 'color', path: 'palette.waterLines', label: 'Colour' },
-      { type: 'range', path: 'water.rings', label: 'Number of lines', min: 0, max: 200, step: 1 },
+      { type: 'toggle', path: 'water.enabled', label: 'Show lines' },
+      { type: 'color', path: 'palette.waterLines', label: 'Line colour' },
+      { type: 'range', path: 'water.rings', label: 'Lines', min: 0, max: 200, step: 1 },
       { type: 'range', path: 'water.spacing', label: 'Spacing', min: 0.8, max: 15, step: 0.1 },
       { type: 'range', path: 'water.growth', label: 'Spacing growth', min: 1, max: 1.4, step: 0.005 },
       { type: 'range', path: 'water.lineWidth', label: 'Line width', min: 0.15, max: 4, step: 0.05 },
@@ -591,7 +835,8 @@ const sections: Section[] = [
   },
   {
     group: STYLE,
-    title: 'Land & buildings',
+    title: 'Land',
+    icon: ICONS.land,
     controls: [
       { type: 'area', path: 'layers.landuse', label: 'Residential areas' },
       { type: 'area', path: 'layers.industrial', label: 'Commercial & industrial' },
@@ -611,6 +856,13 @@ const sections: Section[] = [
         label: 'Searched place limits',
         note: () => (settings.target.limits.length ? 'Tints the searched place’s own boundary, like the reference’s corporate limits.' : 'Search for a town or city to get its boundary.'),
       },
+    ],
+  },
+  {
+    group: STYLE,
+    title: 'Buildings',
+    icon: ICONS.buildings,
+    controls: [
       {
         type: 'area',
         path: 'layers.building',
@@ -622,7 +874,7 @@ const sections: Section[] = [
           return (
             `Showing from zoom ${Math.max(floor, b.minzoom)}` +
             (b.minzoom < floor ? ` (Min zoom ${b.minzoom} is below the lowest supported, ${floor})` : '') +
-            '. Houses only exist in zoom-14 data (zoom 13 has merged blocks); each zoom below that merges 4× more tiles, and 10 already needs 256 per tile.'
+            '. Houses only exist in zoom-14 data, and zoom 13 has merged blocks. Each zoom below that merges 4× more tiles, and zoom 10 already needs 256 per tile.'
           );
         },
       },
@@ -630,32 +882,37 @@ const sections: Section[] = [
   },
   {
     group: STYLE,
-    title: 'Roads & lines',
+    title: 'Roads',
+    icon: ICONS.roads,
     controls: [
       { type: 'select', path: 'layers.roadDetail', label: 'Road data', options: DETAILS },
-      { type: 'note', text: 'Residential streets start at zoom 12 in the map data; service roads (school drives, parking aisles) and paths at 13. more: residential streets from zoom 8. all: every road and path from zoom 10, slower when zoomed out. Then lower each type’s Min zoom and raise its Min width.' },
-      { type: 'heading', text: 'Roads' },
       { type: 'line', path: 'layers.motorway', label: 'Highways', extras: [{ type: 'toggle', path: 'layers.motorway.double', label: 'Double-ruled' }] },
       { type: 'line', path: 'layers.major', label: 'Major roads' },
       { type: 'line', path: 'layers.tertiary', label: 'Secondary roads' },
       { type: 'line', path: 'layers.minor', label: 'Residential streets' },
-      { type: 'line', path: 'layers.service', label: 'Service roads', extras: [{ type: 'toggle', path: 'layers.service.driveways', label: 'Driveways & parking aisles' }] },
+      { type: 'line', path: 'layers.service', label: 'Service roads', extras: [{ type: 'toggle', path: 'layers.service.driveways', label: 'Driveways & aisles' }] },
       { type: 'line', path: 'layers.path', label: 'Paths & tracks' },
       { type: 'line', path: 'layers.bridge', label: 'Bridge rules' },
-      { type: 'heading', text: 'Other lines' },
       { type: 'line', path: 'layers.rail', label: 'Railways', extras: [{ type: 'toggle', path: 'layers.rail.ties', label: 'Cross-ties' }] },
       { type: 'line', path: 'layers.ferry', label: 'Ferry routes' },
       { type: 'line', path: 'layers.runway', label: 'Runways', extras: [{ type: 'toggle', path: 'layers.runway.taxiways', label: 'Taxiways' }] },
-      { type: 'line', path: 'layers.waterway', label: 'Rivers & streams', extras: [{ type: 'toggle', path: 'layers.waterway.intermittent', label: 'Dash seasonal streams' }] },
-      { type: 'heading', text: 'Boundaries' },
-      { type: 'line', path: 'layers.boundary', label: 'National & state' },
-      { type: 'line', path: 'layers.county', label: 'County' },
-      { type: 'line', path: 'layers.town', label: 'Town & city' },
+      { type: 'note', text: 'Residential streets start at zoom 12 in the map data. Service roads (school drives, parking aisles) and paths start at 13. More shows residential streets from zoom 8. All shows every road and path from zoom 10, slower when zoomed out. Then lower each type’s Min zoom and raise its Min width.' },
+    ],
+  },
+  {
+    group: STYLE,
+    title: 'Borders',
+    icon: ICONS.borders,
+    controls: [
+      { type: 'line', path: 'layers.boundary', label: 'National & state borders' },
+      { type: 'line', path: 'layers.county', label: 'County lines' },
+      { type: 'line', path: 'layers.town', label: 'Town & city lines' },
     ],
   },
   {
     group: STYLE,
     title: 'Labels',
+    icon: ICONS.labels,
     controls: [
       { type: 'heading', text: 'Fonts' },
       fontSelect('labels.capitalFont', 'Capitals'),
@@ -688,39 +945,45 @@ const sections: Section[] = [
       { type: 'labelClass', path: 'labels.poi', label: 'Places of interest' },
       {
         type: 'group',
-        label: 'Place-of-interest categories',
+        label: 'Place-of-interest kinds',
         controls: [
           { type: 'toggle', path: 'labels.poiMarker', label: 'Dot marker' },
           ...(Object.keys(POI_GROUPS) as PoiGroup[]).map((g): Control => ({ type: 'toggle', path: `labels.poiGroups.${g}`, label: g[0].toUpperCase() + g.slice(1) })),
-          { type: 'note', text: 'Place-of-interest names only exist in zoom-14 data; set Label data to “all” to see them zoomed out.' },
+          { type: 'note', text: 'Place-of-interest names only exist in zoom-14 data. Set Label data to “all” under Placement to see them zoomed out.' },
+        ],
+      },
+      {
+        type: 'group',
+        label: 'Placement',
+        controls: [
+          { type: 'select', path: 'labels.detail', label: 'Label data', options: DETAILS },
+          { type: 'note', text: 'Standard shows what each zoom normally includes. More adds suburbs and hamlets at every zoom (from zoom 7). All adds every neighbourhood and place of interest (from zoom 10), slower when zoomed out. Then lower each label’s Min zoom.' },
+          { type: 'range', path: 'labels.padding', label: 'Spacing', min: 0, max: 30, step: 0.5, unit: 'px' },
+          { type: 'toggle', path: 'labels.allowOverlap', label: 'Allow overlaps' },
+          { type: 'range', path: 'labels.framePadding', label: 'Edge padding', min: 0, max: 60, step: 1, unit: 'px' },
+          { type: 'range', path: 'labels.maxShift', label: 'Max nudge', min: 0, max: 400, step: 5, unit: 'px' },
+        ],
+      },
+      {
+        type: 'group',
+        label: 'Searched place',
+        controls: [
+          { type: 'custom', render: searchedInfo },
+          { type: 'range', path: 'labels.searchedScale', label: 'Size', min: 0.5, max: 4, step: 0.05, unit: '×' },
         ],
       },
     ],
   },
-  {
-    group: STYLE,
-    title: 'Label placement',
-    controls: [
-      { type: 'select', path: 'labels.detail', label: 'Label data', options: DETAILS },
-      { type: 'note', text: 'standard: what each zoom normally includes. more: suburbs and hamlets at every zoom (from zoom 7). all: every neighbourhood and place of interest (from zoom 10), slower when zoomed out. Then lower each class’s Min zoom under Labels.' },
-      { type: 'heading', text: 'Density' },
-      { type: 'range', path: 'labels.padding', label: 'Spacing', min: 0, max: 30, step: 0.5 },
-      { type: 'toggle', path: 'labels.allowOverlap', label: 'Allow overlaps' },
-      { type: 'heading', text: 'Fitting to the frame' },
-      { type: 'range', path: 'labels.framePadding', label: 'Edge padding', min: 0, max: 60, step: 1 },
-      { type: 'range', path: 'labels.maxShift', label: 'Max nudge', min: 0, max: 400, step: 5 },
-      { type: 'heading', text: 'Searched place' },
-      { type: 'custom', render: searchedInfo },
-      { type: 'range', path: 'labels.searchedScale', label: 'Size', min: 0.5, max: 4, step: 0.05 },
-    ],
-  },
-  { group: SAVED, title: 'Templates & presets', controls: [{ type: 'custom', render: presetControls }] },
 ];
 
-const panel = new Panel(document.getElementById('panel-body')!, S, (_path, kind) => apply(kind), DEFAULTS);
+const panel = new Panel(
+  document.getElementById('panel-body')!,
+  S,
+  (_path, kind) => apply(kind),
+  () => DEFAULTS,
+  E,
+);
 panel.build(sections);
 syncModeUI();
-
-document.getElementById('collapse')!.onclick = () => document.body.classList.toggle('collapsed');
 
 apply('init');

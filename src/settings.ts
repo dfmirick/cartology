@@ -172,7 +172,7 @@ export interface Settings {
     height: number;
     unit: 'in' | 'cm';
     dpi: number;
-    showFrame: boolean;
+
   };
   /** Margins and their text (poster.ts); lengths in the export unit, sizes in points. */
   poster: {
@@ -586,7 +586,7 @@ export const DEFAULTS: Settings = {
     height: 24,
     unit: 'in',
     dpi: 300,
-    showFrame: true,
+
   },
   poster: {
     margins: { top: 2.6, bottom: 1.2, left: 1.2, right: 1.2 },
