@@ -24,12 +24,35 @@ type Feat = { type: 1 | 2 | 3; parts: Pt[][]; props?: Record<string, Value> };
 
 let template: Promise<string> | null = null;
 
+// Merging 4 zooms down is 256 fetches per tile; fired at once, a screenful exhausts the browser
+// (ERR_INSUFFICIENT_RESOURCES) and leaves holes. They queue here; aborted tiles drop out when reached.
+const MAX_FETCHES = 24;
+let active = 0;
+const waiting: (() => void)[] = [];
+async function slot(signal: AbortSignal) {
+  if (active >= MAX_FETCHES) await new Promise<void>((r) => waiting.push(r));
+  active++;
+  if (signal.aborted) {
+    release();
+    throw signal.reason;
+  }
+}
+function release() {
+  active--;
+  waiting.shift()?.();
+}
+
 async function fetchTile(z: number, x: number, y: number, signal: AbortSignal): Promise<VectorTile | null> {
   // A failed lookup isn't cached, so the next tile retries it.
   template ??= fetch(TILES_URL).then((r) => r.json()).then((j) => j.tiles[0] as string, (e) => ((template = null), Promise.reject(e)));
   const url = (await template).replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
-  const res = await fetch(url, { signal });
-  return res.ok ? new VectorTile(new Pbf(await res.arrayBuffer())) : null;
+  await slot(signal);
+  try {
+    const res = await fetch(url, { signal });
+    return res.ok ? new VectorTile(new Pbf(await res.arrayBuffer())) : null;
+  } finally {
+    release();
+  }
 }
 
 const pick = (props: Record<string, Value>, keys: string[]) =>
