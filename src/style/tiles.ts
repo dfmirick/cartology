@@ -187,18 +187,22 @@ const MERGERS: Record<MergedKind, { layers: string[]; merge: (src: Record<string
     },
   },
   detail: {
-    layers: ['place', 'poi'],
+    // Names for Label data and for force-shown label classes (style/vintage.ts).
+    layers: ['place', 'poi', 'water_name', 'mountain_peak'],
     merge(src, toParent, out) {
-      for (const name of ['place', 'poi']) {
+      for (const name of ['place', 'poi', 'water_name', 'mountain_peak']) {
         const layer = src[name];
         if (!layer) continue;
+        const scale = EXTENT / layer.extent;
         for (let i = 0; i < layer.length; i++) {
           const f = layer.feature(i);
-          const p = f.loadGeometry()[0]?.[0];
-          // A point in a child's buffer also appears in its neighbour; keep only its own.
-          if (f.type !== 1 || !p || p.x < 0 || p.y < 0 || p.x >= layer.extent || p.y >= layer.extent) continue;
-          const scale = EXTENT / layer.extent;
-          out[name].push({ type: 1, parts: [toParent([[p.x * scale, p.y * scale]])], props: pick(f.properties, ['name', 'name:en', 'name:latin', 'class', 'subclass', 'rank', 'capital']) });
+          const geom = f.loadGeometry();
+          const p = geom[0]?.[0];
+          // A feature in a child's buffer also appears in its neighbour; keep only its own. A big lake's
+          // name line is kept whole from the child it starts in, so it isn't named once per piece.
+          if ((f.type !== 1 && f.type !== 2) || !p || p.x < 0 || p.y < 0 || p.x >= layer.extent || p.y >= layer.extent) continue;
+          const parts = f.type === 1 ? [toParent([[p.x * scale, p.y * scale]])] : geom.map((line) => toParent(line.map((q) => [q.x * scale, q.y * scale] as Pt))).filter((l) => l.length > 1);
+          if (parts.length) out[name].push({ type: f.type as 1 | 2, parts, props: pick(f.properties, ['name', 'name:en', 'name:latin', 'class', 'subclass', 'rank', 'capital', 'ele']) });
         }
       }
     },

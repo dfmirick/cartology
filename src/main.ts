@@ -6,13 +6,13 @@ import type { FeatureCollection } from 'geojson';
 import { TEMPLATES, applyTemplate, closestTemplate, startSettings, templateColours, templateDefaults } from './templates';
 import { BUNDLED_FONTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, posterSize, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type ExportFormat, type Mode, type PoiGroup, type PosterTextKey, type Settings } from './settings';
 import { effective } from './colors';
-import { buildStyle, EMPTY_FC, ORIGINAL_STYLE_URL, type StyleExtras } from './style/vintage';
+import { buildStyle, EMPTY_FC, FORCE_PATHS, forced, forceDataZoom, forceFloor, ORIGINAL_STYLE_URL, type ForcePath, type StyleExtras } from './style/vintage';
 import { attachPatterns } from './style/patterns';
 import { registerTileProtocols } from './style/tiles';
 import { fitLabels } from './labels/fit';
 import { WaterPreview, type Corners } from './waterlines/render';
 import { drawGrain } from './paper';
-import { Panel, el, numberBox, row, selectBox, setPath, type ChangeKind, type Control, type Hint, type Section } from './ui';
+import { Panel, el, numberBox, row, selectBox, setPath, type ChangeKind, type Control, type ForceInfo, type Hint, type Section } from './ui';
 import { drawLimits, fillFraction, limitsBounds, placeOnly, projectLimits } from './limits';
 import { ICONS, MATERIAL, icon, materialIcon } from './icons';
 import { FORMATS, download, maxCanvasDim, renderPoster } from './export';
@@ -280,6 +280,7 @@ const searchedSyncs: (() => void)[] = [];
 
 function apply(kind: ChangeKind | 'all' | 'init') {
   const is = (...kinds: (ChangeKind | 'all' | 'init')[]) => kinds.includes(kind);
+  if (is('style', 'all', 'init')) enforceForceFloors();
   searchedSyncs.forEach((f) => f());
   if (is('palette', 'all', 'init')) paper.style.background = E().palette.paper;
   if (is('style', 'palette')) applyStyle();
@@ -319,6 +320,10 @@ map.on('idle', async () => {
   const area = preview ? frameRect() : { x: 0, y: 0, width: stage.clientWidth, height: stage.clientHeight };
   fitted = await fitLabels(map, area, E(), preview);
   (map.getSource('fitted') as maplibregl.GeoJSONSource | undefined)?.setData(fitted);
+});
+map.on('zoomend', () => {
+  if (enforceForceFloors()) apply('style');
+  panel.refresh(); // Force show notes say how near the map is to their limit
 });
 map.on('moveend', () => {
   const c = map.getCenter();
@@ -589,6 +594,49 @@ const showStatus = () => {
   footStatus.hidden = !exportWarn && !exportMsg;
 };
 
+// Force show merges detailed tiles, 4× more per zoom level out; past a road type's or label class's floor
+// there would be too many, so it turns itself off and stays off until ticked again. True if it turned any off.
+const forcedOff = new Map<ForcePath, string>(); // why each was turned off, for its info icon
+const forceLabel = (p: ForcePath) => {
+  const c = sections.flatMap((s) => s.controls).find((c) => (c.type === 'line' || c.type === 'labelClass') && c.path === p);
+  return c?.type === 'line' || c?.type === 'labelClass' ? c.label : p;
+};
+function enforceForceFloors() {
+  const z = map.getZoom();
+  for (const p of FORCE_PATHS) if (forced(settings, p).force) forcedOff.delete(p);
+  const off = FORCE_PATHS.filter((p) => forced(settings, p).force && z < forceFloor(settings, p));
+  if (!off.length) return false;
+  for (const p of off) {
+    forced(settings, p).force = false;
+    const floor = forceFloor(settings, p);
+    forcedOff.set(p, `Turned off at zoom ${z.toFixed(1)}, since ${forceLabel(p).toLowerCase()} can only be forced from zoom ${floor} or closer. Click to zoom to ${floor}, then tick it again.`);
+  }
+  panel.refresh();
+  return true;
+}
+
+const forceInfo = (p: ForcePath): ForceInfo => ({
+  note: forceNote(p),
+  off: () => (forced(settings, p).force ? null : (forcedOff.get(p) ?? null)),
+  // Clicking the yellow icon fades it back, zooms to where Force show works and ticks it again once there
+  // (ticked sooner, the zoom check would turn it straight back off).
+  restore: () => {
+    forcedOff.delete(p);
+    panel.refresh();
+    map.once('moveend', () => {
+      forced(settings, p).force = true;
+      panel.refresh();
+      apply('style');
+    });
+    map.easeTo({ zoom: forceFloor(settings, p), duration: 600 });
+  },
+});
+const forceNote = (p: ForcePath) => () => {
+  const floor = forceFloor(settings, p);
+  const near = forced(settings, p).force && map.getZoom() < floor + 1 ? ` The map is at ${map.getZoom().toFixed(1)}, close to that limit.` : '';
+  return `Keeps them showing when zoomed out, from zoom-${forceDataZoom(settings, p)} data, whatever Min zoom says. Works down to zoom ${floor}; zooming out further turns it off.${near} Slower when zoomed out.`;
+};
+
 // Presets: Save writes to the preset last loaded or saved, or asks for a name.
 const PRESET_KEY = 'map-art:preset';
 let presetName = localStorage.getItem(PRESET_KEY) ?? '';
@@ -752,18 +800,18 @@ function zoomControl(): HTMLElement {
 // What a newly added font can be used for, per section, in the section's own order. Every target takes a
 // family: its Bold and Italic pick the face.
 const POSTER_TEXTS: [string, string][] = [['title', 'Title'], ['subtitle', 'Subtitle'], ['credits', 'Credits'], ['date', 'Date']];
-// The label classes in the Labels section.
-const LABEL_CLASSES: [key: string, label: string][] = [
-  ['capital', 'Capitals'],
-  ['city', 'Cities'],
-  ['town', 'Towns'],
-  ['village', 'Villages'],
-  ['suburb', 'Neighbourhoods'],
-  ['island', 'Islands'],
-  ['peak', 'Hills'],
-  ['water', 'Water bodies'],
-  ['street', 'Streets'],
-  ['poi', 'Places of interest'],
+// The label classes in the Labels section, and whether each offers Force show.
+const LABEL_CLASSES: [key: string, label: string, force: boolean][] = [
+  ['capital', 'Capitals', false],
+  ['city', 'Cities', true],
+  ['town', 'Towns', true],
+  ['village', 'Villages', true],
+  ['suburb', 'Neighbourhoods', true],
+  ['island', 'Islands', true],
+  ['peak', 'Hills', true],
+  ['water', 'Water bodies', true],
+  ['street', 'Streets', false],
+  ['poi', 'Places of interest', true],
 ];
 const posterFontTargets = [{ label: 'Default', path: 'poster.style.font' }, ...POSTER_TEXTS.map(([k, label]) => ({ label, path: `poster.${k}.font` }))];
 const labelFontTargets = [{ label: 'Default', path: 'labels.style.font' }, ...LABEL_CLASSES.map(([k, label]) => ({ label, path: `labels.${k}.font` }))];
@@ -1087,17 +1135,17 @@ const sections: Section[] = [
     icon: ICONS.roads,
     controls: [
       { type: 'select', path: 'layers.roadDetail', label: 'Road data', options: DETAILS },
-      { type: 'line', path: 'layers.motorway', label: 'Highways', extras: [{ type: 'toggle', path: 'layers.motorway.double', label: 'Double-ruled' }] },
-      { type: 'line', path: 'layers.major', label: 'Major roads' },
-      { type: 'line', path: 'layers.tertiary', label: 'Secondary roads' },
-      { type: 'line', path: 'layers.minor', label: 'Residential streets' },
-      { type: 'line', path: 'layers.service', label: 'Service roads', extras: [{ type: 'toggle', path: 'layers.service.driveways', label: 'Driveways & aisles' }] },
-      { type: 'line', path: 'layers.path', label: 'Paths & tracks' },
+      { type: 'line', path: 'layers.motorway', label: 'Highways', force: forceInfo('layers.motorway'), extras: [{ type: 'toggle', path: 'layers.motorway.double', label: 'Double-ruled' }] },
+      { type: 'line', path: 'layers.major', label: 'Major roads', force: forceInfo('layers.major') },
+      { type: 'line', path: 'layers.tertiary', label: 'Secondary roads', force: forceInfo('layers.tertiary') },
+      { type: 'line', path: 'layers.minor', label: 'Residential streets', force: forceInfo('layers.minor') },
+      { type: 'line', path: 'layers.service', label: 'Service roads', force: forceInfo('layers.service'), extras: [{ type: 'toggle', path: 'layers.service.driveways', label: 'Driveways & aisles' }] },
+      { type: 'line', path: 'layers.path', label: 'Paths & tracks', force: forceInfo('layers.path') },
       { type: 'line', path: 'layers.bridge', label: 'Bridge rules' },
-      { type: 'line', path: 'layers.rail', label: 'Railways', extras: [{ type: 'toggle', path: 'layers.rail.ties', label: 'Cross-ties' }] },
-      { type: 'line', path: 'layers.ferry', label: 'Ferry routes' },
+      { type: 'line', path: 'layers.rail', label: 'Railways', force: forceInfo('layers.rail'), extras: [{ type: 'toggle', path: 'layers.rail.ties', label: 'Cross-ties' }] },
+      { type: 'line', path: 'layers.ferry', label: 'Ferry routes', force: forceInfo('layers.ferry') },
       { type: 'line', path: 'layers.runway', label: 'Runways', extras: [{ type: 'toggle', path: 'layers.runway.taxiways', label: 'Taxiways' }] },
-      { type: 'note', text: 'Residential streets start at zoom 12 in the map data. Service roads (school drives, parking aisles) and paths start at 13. More shows residential streets from zoom 8. All shows every road and path from zoom 10, slower when zoomed out. Then lower each type’s Min zoom and raise its Min width.' },
+      { type: 'note', text: 'Residential streets start at zoom 12 in the map data. Service roads (school drives, parking aisles) and paths start at 13. More shows residential streets from zoom 8. All shows every road and path from zoom 10, slower when zoomed out. Then lower each type’s Min zoom and raise its Min width. Or tick Force show on one type to keep just it as you zoom out.' },
     ],
   },
   {
@@ -1116,14 +1164,14 @@ const sections: Section[] = [
     icon: ICONS.labels,
     controls: [
       { type: 'labelDefault', path: 'labels.style', fonts: families },
-      ...LABEL_CLASSES.map(([k, label]): Control => ({ type: 'labelClass', path: `labels.${k}`, label, fonts: families })),
+      ...LABEL_CLASSES.map(([k, label, force]): Control => ({ type: 'labelClass', path: `labels.${k}`, label, fonts: families, force: force ? forceInfo(`labels.${k}` as ForcePath) : undefined })),
       {
         type: 'group',
         label: 'Place-of-interest kinds',
         controls: [
           { type: 'toggle', path: 'labels.poiMarker', label: 'Dot marker' },
           ...(Object.keys(POI_GROUPS) as PoiGroup[]).map((g): Control => ({ type: 'toggle', path: `labels.poiGroups.${g}`, label: g[0].toUpperCase() + g.slice(1) })),
-          { type: 'note', text: 'Place-of-interest names only exist in zoom-14 data. Set Label data to “all” under Placement to see them zoomed out.' },
+          { type: 'note', text: 'Place-of-interest names only exist in zoom-14 data. Set Label data to “all” under Placement, or tick Force show on Places of interest, to see them zoomed out.' },
         ],
       },
       {

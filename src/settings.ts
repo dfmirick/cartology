@@ -19,6 +19,7 @@ export interface LineStyle {
   dash: Dash;
   minzoom: number;
   minWidth: number; // px floor, so thin roads stay visible when zoomed out
+  force: boolean; // roads: keep drawing zoomed out, from merged detailed tiles (style/vintage.ts forceDataZoom)
 }
 
 /** Data source for roads/labels: each zoom's own tiles, or merged from more detailed ones (style/tiles.ts). */
@@ -89,6 +90,7 @@ export interface LabelClass {
   show: boolean;
   size: number | null; // px at zoom 12; null follows the Default's size (LABEL_SIZE)
   minzoom: number; // zoom at which this class starts to appear
+  force: boolean; // keep showing zoomed out, from merged detailed tiles (style/vintage.ts forceDataZoom)
   // This class's own lettering; null follows the Default (labels.style).
   font: string | null;
   bold: boolean | null;
@@ -287,6 +289,7 @@ const line = (show: boolean, color: string, opacity = 1, extra: Partial<LineStyl
   dash: 'solid',
   minzoom: 0,
   minWidth: 0,
+  force: false,
   ...extra,
 });
 
@@ -312,6 +315,7 @@ const label = (show: boolean, minzoom: number, look: Partial<LabelClass> = {}): 
   show,
   size: null,
   minzoom,
+  force: false,
   font: null,
   bold: null,
   italic: null,
