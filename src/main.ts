@@ -3,7 +3,7 @@ import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import type { FeatureCollection } from 'geojson';
-import { BUNDLED_FONTS, DEFAULTS, DETAILS, POI_GROUPS, THEMES, applyTheme, exportPixels, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type Mode, type PoiGroup, type Settings } from './settings';
+import { BUNDLED_FONTS, DEFAULTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type Mode, type PoiGroup, type PosterTextKey, type Settings } from './settings';
 import { effective } from './colors';
 import { buildStyle, EMPTY_FC, ORIGINAL_STYLE_URL, type StyleExtras } from './style/vintage';
 import { attachPatterns } from './style/patterns';
@@ -17,7 +17,7 @@ import { download, maxCanvasDim, renderPoster } from './export';
 import { createSearch } from './search';
 import { posterLayout, drawDecor, currentMonthYear, DEFAULT_ATTRIBUTION, type Rect } from './poster';
 import { createFontPicker } from './fontpicker';
-import { loadFonts } from './fonts';
+import { families, loadFonts, parseFace, setFaces } from './fonts';
 
 let settings: Settings = loadSettings();
 const S = () => settings;
@@ -36,6 +36,7 @@ try {
 } catch {}
 // Labels are rendered from these web fonts, so they must be ready before the map draws.
 await loadFonts(fonts);
+setFaces(fonts); // label Bold and Italic pick among these faces
 
 // Settings with the global colour adjustments baked in; everything visual reads this.
 const E = () => effective(settings);
@@ -669,17 +670,24 @@ function zoomControl(): HTMLElement {
   return row('Map zoom', null, box);
 }
 
-const fontTargets = [
-  { label: 'Capitals', path: 'labels.capitalFont' },
-  { label: 'Cities', path: 'labels.cityFont' },
-  { label: 'Towns', path: 'labels.placeFont' },
-  { label: 'Water', path: 'labels.waterFont' },
-  { label: 'Streets', path: 'labels.streetFont' },
-  { label: 'Places of interest', path: 'labels.poiFont' },
-  { label: 'Poster title', path: 'poster.title.font' },
-  { label: 'Poster footer', path: 'poster.footer.font' },
+// What a newly added font can be used for, per section, in the section's own order. Every target takes a
+// family: its Bold and Italic pick the face.
+const POSTER_TEXTS: [string, string][] = [['title', 'Title'], ['subtitle', 'Subtitle'], ['credits', 'Credits'], ['date', 'Date']];
+// The label classes in the Labels section.
+const LABEL_CLASSES: [key: string, label: string][] = [
+  ['capital', 'Capitals'],
+  ['city', 'Cities'],
+  ['town', 'Towns'],
+  ['village', 'Villages'],
+  ['suburb', 'Neighbourhoods'],
+  ['island', 'Islands'],
+  ['peak', 'Hills'],
+  ['water', 'Water bodies'],
+  ['street', 'Streets'],
+  ['poi', 'Places of interest'],
 ];
-const fontSelect = (path: string, label: string): Control => ({ type: 'select', path, label, options: () => fonts });
+const posterFontTargets = [{ label: 'Default', path: 'poster.style.font' }, ...POSTER_TEXTS.map(([k, label]) => ({ label, path: `poster.${k}.font` }))];
+const labelFontTargets = [{ label: 'Default', path: 'labels.style.font' }, ...LABEL_CLASSES.map(([k, label]) => ({ label, path: `labels.${k}.font` }))];
 
 // Names the last searched place, with a button to stop enlarging it.
 function searchedInfo(): HTMLElement {
@@ -699,22 +707,58 @@ function searchedInfo(): HTMLElement {
   return el('div', { class: 'searched-info' }, text, clear);
 }
 
-const fontPicker: Control = {
-  type: 'custom',
-  render: () =>
-    createFontPicker({
-      targets: fontTargets,
-      onAdded: async (name, list) => {
-        await loadFonts([name]);
-        fonts = [...new Set([...fonts, ...list])];
-        panel.refresh();
-      },
-      onAssign: (path, name) => {
-        setPath(settings, path, name);
-        panel.refresh();
-        apply('style');
-      },
-    }),
+// Add a font: the same picker closes Text and Labels, each offering its own texts.
+const addFont = (targets: { label: string; path: string }[]): Control => ({
+  type: 'group',
+  label: 'Add a font',
+  controls: [
+    {
+      type: 'custom',
+      render: () =>
+        createFontPicker({
+          targets,
+          onAdded: async (name, list) => {
+            await loadFonts([name]);
+            fonts = [...new Set([...fonts, ...list])];
+            setFaces(fonts);
+            panel.refresh();
+          },
+          onAssign: (path, name) => {
+            setPath(settings, path, parseFace(name).family);
+            panel.refresh();
+            apply(path.startsWith('poster.') ? 'frame' : 'style');
+          },
+        }),
+    },
+  ],
+});
+
+/** The Text Default's font, style, size, letter spacing, case and curve (settings PosterLettering). */
+const textDefault: Control = {
+  type: 'group',
+  label: 'Default',
+  cls: 'lettering-default',
+  controls: [
+    { type: 'font', path: 'poster.style', fonts: families },
+    { type: 'textStyle', path: 'poster.style' },
+    { type: 'range', path: 'poster.style.size', label: 'Size', min: 5, max: 300, step: 0.5, unit: 'pt' },
+    { type: 'range', path: 'poster.style.letterSpacing', label: 'Letter spacing', min: 0, max: 1.5, step: 0.01, unit: 'em' },
+    { type: 'textCase', path: 'poster.style' },
+    { type: 'range', path: 'poster.style.curve', label: 'Curve', min: -1, max: 1, step: 0.01 },
+  ],
+};
+
+/** A line of poster text's lettering: each value follows the Text Default (greyed) until set here. */
+const lettering = (k: PosterTextKey, min: number, max: number, step: number): Control[] => {
+  const p = `poster.${k}`, d = () => settings.poster.style;
+  return [
+    { type: 'font', path: p, fonts: families },
+    { type: 'textStyle', path: p },
+    { type: 'inherit', path: `${p}.size`, label: 'Size', min, max, step, unit: 'pt', fallback: () => d().size * TEXT_SIZE[k] },
+    { type: 'inherit', path: `${p}.letterSpacing`, label: 'Letter spacing', min: 0, max: 1.5, step: 0.01, unit: 'em', fallback: () => d().letterSpacing },
+    { type: 'textCase', path: p },
+    { type: 'inherit', path: `${p}.curve`, label: 'Curve', min: -1, max: 1, step: 0.01, fallback: () => d().curve },
+  ];
 };
 
 // --- sections ---------------------------------------------------------------------
@@ -764,29 +808,53 @@ const sections: Section[] = [
   },
   {
     group: POSTER,
-    title: 'Title & credits',
+    title: 'Text',
     icon: ICONS.title,
     controls: [
-      { type: 'heading', text: 'Title' },
-      { type: 'toggle', path: 'poster.title.show', label: 'Show' },
-      { type: 'text', path: 'poster.title.text', label: 'Text', placeholder: () => settings.labels.searchedName || 'Searched place' },
-      { type: 'text', path: 'poster.title.subtitle', label: 'Subtitle', placeholder: 'Optional' },
-      fontSelect('poster.title.font', 'Font'),
-      { type: 'range', path: 'poster.title.size', label: 'Size (pt)', min: 8, max: 300, step: 1 },
-      { type: 'range', path: 'poster.title.subtitleSize', label: 'Subtitle (pt)', min: 6, max: 120, step: 1 },
-      { type: 'range', path: 'poster.title.letterSpacing', label: 'Letter spacing', min: 0, max: 1.5, step: 0.01 },
-      { type: 'toggle', path: 'poster.title.uppercase', label: 'Uppercase' },
-      { type: 'select', path: 'poster.title.align', label: 'Align', options: ['left', 'center', 'right'] },
-      { type: 'range', path: 'poster.title.offset', label: 'Nudge (pt)', min: -200, max: 200, step: 1 },
-      { type: 'heading', text: 'Credits & date' },
-      { type: 'toggle', path: 'poster.footer.attribution', label: 'Credits (left)' },
-      { type: 'text', path: 'poster.footer.attributionText', label: 'Credit text', placeholder: DEFAULT_ATTRIBUTION },
-      { type: 'note', text: 'Leave empty for the default credit, which follows each project’s print guidelines: OpenStreetMap with its ODbL licence and the printed URL openstreetmap.org/copyright, and “© OpenMapTiles” with openmaptiles.org. A custom credit should keep those parts and stay legible (about 8 pt or larger).' },
-      { type: 'toggle', path: 'poster.footer.date', label: 'Date (right)' },
-      { type: 'text', path: 'poster.footer.dateText', label: 'Date text', placeholder: () => currentMonthYear() },
-      fontSelect('poster.footer.font', 'Font'),
-      { type: 'range', path: 'poster.footer.size', label: 'Size (pt)', min: 5, max: 60, step: 0.5 },
-      { type: 'range', path: 'poster.footer.offset', label: 'Gap below map (pt)', min: 0, max: 144, step: 1 },
+      textDefault,
+      {
+        type: 'group',
+        label: 'Title',
+        show: 'poster.title.show',
+        controls: [
+          { type: 'text', path: 'poster.title.text', label: 'Text', placeholder: () => settings.labels.searchedName || 'Searched place' },
+          ...lettering('title', 8, 300, 1),
+          { type: 'select', path: 'poster.title.align', label: 'Align', options: ['left', ['center', 'Centre'], 'right'] },
+          { type: 'range', path: 'poster.title.offset', label: 'Nudge', min: -200, max: 200, step: 1, unit: 'pt' },
+          { type: 'note', text: 'Align and Nudge move the subtitle with the title.' },
+        ],
+      },
+      {
+        type: 'group',
+        label: 'Subtitle',
+        show: 'poster.subtitle.show',
+        controls: [
+          { type: 'text', path: 'poster.subtitle.text', label: 'Text', placeholder: 'Optional' },
+          ...lettering('subtitle', 6, 120, 1),
+        ],
+      },
+      {
+        type: 'group',
+        label: 'Credits',
+        show: 'poster.credits.show',
+        controls: [
+          { type: 'text', path: 'poster.credits.text', label: 'Text', placeholder: DEFAULT_ATTRIBUTION },
+          { type: 'note', text: 'Leave empty for the default credit, which follows each project’s print guidelines. It names OpenStreetMap with its ODbL licence and the printed URL, and “© OpenMapTiles” with openmaptiles.org. A custom credit should keep those parts and stay legible (about 8 pt or larger).' },
+          ...lettering('credits', 5, 60, 0.5),
+          { type: 'range', path: 'poster.credits.offset', label: 'Gap below map', min: 0, max: 144, step: 1, unit: 'pt' },
+        ],
+      },
+      {
+        type: 'group',
+        label: 'Date',
+        show: 'poster.date.show',
+        controls: [
+          { type: 'text', path: 'poster.date.text', label: 'Text', placeholder: () => currentMonthYear() },
+          ...lettering('date', 5, 60, 0.5),
+          { type: 'range', path: 'poster.date.offset', label: 'Gap below map', min: 0, max: 144, step: 1, unit: 'pt' },
+        ],
+      },
+      addFont(posterFontTargets),
     ],
   },
   {
@@ -914,35 +982,8 @@ const sections: Section[] = [
     title: 'Labels',
     icon: ICONS.labels,
     controls: [
-      { type: 'heading', text: 'Fonts' },
-      fontSelect('labels.capitalFont', 'Capitals'),
-      fontSelect('labels.cityFont', 'Cities'),
-      fontSelect('labels.placeFont', 'Towns'),
-      fontSelect('labels.waterFont', 'Water, islands & hills'),
-      fontSelect('labels.streetFont', 'Streets'),
-      fontSelect('labels.poiFont', 'Places of interest'),
-      { type: 'group', label: 'Add a Google Font', controls: [fontPicker] },
-      { type: 'heading', text: 'Lettering' },
-      { type: 'toggle', path: 'labels.uppercase', label: 'Uppercase' },
-      { type: 'range', path: 'labels.letterSpacing', label: 'Letter spacing', min: 0, max: 1.2, step: 0.01 },
-      { type: 'range', path: 'labels.placeCurve', label: 'Curve: places', min: -1, max: 1, step: 0.01 },
-      { type: 'range', path: 'labels.waterCurve', label: 'Curve: water', min: -1, max: 1, step: 0.01 },
-      { type: 'heading', text: 'Halo' },
-      { type: 'color', path: 'palette.halo', label: 'Colour' },
-      { type: 'range', path: 'labels.haloWidth', label: 'Distance', min: 0, max: 8, step: 0.1 },
-      { type: 'range', path: 'labels.haloBlur', label: 'Blur radius', min: 0, max: 8, step: 0.1 },
-      { type: 'range', path: 'labels.haloOpacity', label: 'Opacity', min: 0, max: 1, step: 0.01 },
-      { type: 'heading', text: 'Classes' },
-      { type: 'labelClass', path: 'labels.capital', label: 'Capitals' },
-      { type: 'labelClass', path: 'labels.city', label: 'Cities' },
-      { type: 'labelClass', path: 'labels.town', label: 'Towns' },
-      { type: 'labelClass', path: 'labels.village', label: 'Villages' },
-      { type: 'labelClass', path: 'labels.suburb', label: 'Neighbourhoods' },
-      { type: 'labelClass', path: 'labels.island', label: 'Islands' },
-      { type: 'labelClass', path: 'labels.peak', label: 'Hills' },
-      { type: 'labelClass', path: 'labels.water', label: 'Water bodies' },
-      { type: 'labelClass', path: 'labels.street', label: 'Streets' },
-      { type: 'labelClass', path: 'labels.poi', label: 'Places of interest' },
+      { type: 'labelDefault', path: 'labels.style', fonts: families },
+      ...LABEL_CLASSES.map(([k, label]): Control => ({ type: 'labelClass', path: `labels.${k}`, label, fonts: families })),
       {
         type: 'group',
         label: 'Place-of-interest kinds',
@@ -972,6 +1013,8 @@ const sections: Section[] = [
           { type: 'range', path: 'labels.searchedScale', label: 'Size', min: 0.5, max: 4, step: 0.05, unit: '×' },
         ],
       },
+      { type: 'note', text: 'Each label follows Default until you change it there. Underline draws under every name except streets.' },
+      addFont(labelFontTargets),
     ],
   },
 ];

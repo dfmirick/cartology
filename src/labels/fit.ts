@@ -1,9 +1,11 @@
 import type { Map as MLMap, MapGeoJSONFeature } from 'maplibre-gl';
 import type { Feature, FeatureCollection } from 'geojson';
-import type { Settings, LabelClass } from '../settings';
+import type { Settings } from '../settings';
 import type { Rect } from '../poster';
-import { POINT_LABEL_LAYERS, POI_TEXT_GAP, textSizeAt } from '../style/vintage';
+import { POINT_LABEL_LAYERS, POI_TEXT_GAP, RUN_COUNT, textSizeAt } from '../style/vintage';
 import { cssFont, loadFonts } from '../fonts';
+import { capRuns, charScales, labelLook, type LabelKey } from './style';
+import type { LabelCase } from '../settings';
 
 // Turns MapLibre's placed point labels into the GeoJSON drawn by the "-fit" copy
 // layers: labels poking out of the frame are nudged in (or dropped past maxShift),
@@ -27,10 +29,11 @@ function advance(ch: string, font: string, size: number) {
   return a * size;
 }
 
-function measure(text: string, font: string, size: number, letterSpacingEm: number) {
+// Small caps letters are set smaller (labels/style.ts charScales); MapLibre spaces letters by the full size.
+function measure(text: string, font: string, size: number, letterSpacingEm: number, c: LabelCase) {
   const sp = letterSpacingEm * size;
   let w = 0;
-  for (const ch of text) w += advance(ch, font, size) + sp;
+  for (const { ch, scale } of charScales(text, c)) w += advance(ch, font, size * scale) + sp;
   return Math.max(0, w - sp);
 }
 
@@ -38,10 +41,11 @@ const BREAKABLE = new Set([0x0a, 0x20, 0x26, 0x29, 0x2b, 0x2d, 0x2f, 0xad, 0xb7,
 type Break = { index: number; x: number; prior: Break | null; badness: number };
 
 /** Port of MapLibre's balanced line breaking (TaggedString.determineLineBreaks), measuring the widest line. */
-function labelBox(text: string, font: string, size: number, ls: number, maxWidthEm: number) {
-  const chars = [...text];
+function labelBox(text: string, font: string, size: number, ls: number, maxWidthEm: number, cs: LabelCase) {
+  const scaled = charScales(text, cs);
+  const chars = scaled.map((x) => x.ch);
   const sp = ls * size;
-  const adv = chars.map((c) => advance(c, font, size) + sp);
+  const adv = scaled.map((x) => advance(x.ch, font, size * x.scale) + sp);
   const total = adv.reduce((a, b) => a + b, 0);
   const lineCount = Math.max(1, Math.ceil(total / (maxWidthEm * size)));
   const target = total / lineCount;
@@ -71,37 +75,34 @@ function labelBox(text: string, font: string, size: number, ls: number, maxWidth
   });
   const breaks: number[] = [];
   for (let b: Break | null = evaluate(chars.length, x, potential, true); b; b = b.prior) breaks.unshift(b.index);
-  let start = 0, widest = 0;
+  let start = 0;
+  const lines: number[] = [];
   for (const end of breaks) {
-    const line = chars.slice(start, end).join('').trim();
-    widest = Math.max(widest, measure(line, font, size, ls));
+    let a = start, b = end;
+    while (a < b && /\s/.test(chars[a])) a++;
+    while (b > a && /\s/.test(chars[b - 1])) b--;
+    lines.push(Math.max(0, adv.slice(a, b).reduce((x, y) => x + y, 0) - sp));
     start = end;
   }
-  return { w: widest, h: breaks.length * size * 1.2 };
+  return { w: Math.max(0, ...lines), h: breaks.length * size * 1.2, lines };
 }
 
-function classFor(s: Settings, layerId: string): { cls: LabelClass; font: string; spacing: number; maxWidth: number } {
-  const lb = s.labels;
-  switch (layerId) {
-    case 'label-capital':
-      return { cls: lb.capital, font: lb.capitalFont, spacing: lb.letterSpacing * 1.5, maxWidth: 10 };
-    case 'label-city':
-      return { cls: lb.city, font: lb.cityFont, spacing: lb.letterSpacing * 1.4, maxWidth: 10 };
-    case 'label-town':
-      return { cls: lb.town, font: lb.placeFont, spacing: lb.letterSpacing * 1.2, maxWidth: 10 };
-    case 'label-village':
-      return { cls: lb.village, font: lb.placeFont, spacing: lb.letterSpacing, maxWidth: 10 };
-    case 'label-suburb':
-      return { cls: lb.suburb, font: lb.placeFont, spacing: lb.letterSpacing * 0.8, maxWidth: 10 };
-    case 'label-poi':
-      return { cls: lb.poi, font: lb.poiFont, spacing: lb.letterSpacing * 0.3, maxWidth: 8 };
-    case 'label-peak':
-      return { cls: lb.peak, font: lb.waterFont, spacing: lb.letterSpacing * 0.3, maxWidth: 8 };
-    case 'label-island':
-      return { cls: lb.island, font: lb.waterFont, spacing: lb.letterSpacing * 0.6, maxWidth: 10 };
-    default:
-      return { cls: lb.water, font: lb.waterFont, spacing: lb.letterSpacing, maxWidth: 8 };
-  }
+const KEYS: Record<string, LabelKey> = {
+  'label-capital': 'capital',
+  'label-city': 'city',
+  'label-town': 'town',
+  'label-village': 'village',
+  'label-suburb': 'suburb',
+  'label-poi': 'poi',
+  'label-peak': 'peak',
+  'label-island': 'island',
+  'label-water': 'water',
+};
+const MAX_WIDTH: Partial<Record<LabelKey, number>> = { poi: 8, peak: 8, water: 8 };
+
+function classFor(s: Settings, layerId: string): { maxWidth: number } & ReturnType<typeof labelLook> {
+  const k = KEYS[layerId] ?? 'water';
+  return { maxWidth: MAX_WIDTH[k] ?? 10, ...labelLook(s, k) };
 }
 
 function waterSizeFactor(f: MapGeoJSONFeature) {
@@ -109,40 +110,91 @@ function waterSizeFactor(f: MapGeoJSONFeature) {
   return c === 'ocean' || c === 'sea' ? 1.4 : c === 'bay' || c === 'strait' ? 1.15 : 1;
 }
 
-const curveFor = (s: Settings, layerId: string) =>
-  layerId === 'label-poi' || layerId === 'label-peak' ? 0 : layerId === 'label-water' || layerId === 'label-island' ? s.labels.waterCurve : s.labels.placeCurve;
+const curveFor = (s: Settings, layerId: string) => classFor(s, layerId).curve;
 
 // How far a curve bends a label of width w (positive bows upward ∩).
 const sagFor = (w: number, curve: number) => curve * w * 0.12;
 
 /** One Point at (cx, cy) for straight text, or one rotated Point per letter along a parabola. */
-function labelFeatures(map: MLMap, cx: number, cy: number, text: string, font: string, size: number, ls: number, curve: number, props: Record<string, unknown>): Feature[] {
+// Where an underline sits below a line's centre, and how thick it is, as fractions of the text size.
+const UNDERLINE_DROP = 0.5;
+const UNDERLINE_WIDTH = 0.06;
+
+interface Lettering {
+  text: string; // as written; cased here
+  font: string;
+  size: number;
+  ls: number;
+  case: LabelCase;
+  underline: boolean;
+  lines: number[]; // straight labels: each line's width
+  left: boolean; // POI text starts at its dot rather than centring on it
+}
+
+/** One Point at (cx, cy) for straight text, or one rotated Point per letter along a parabola; plus underlines. ax: from cx to the text's centre. */
+function labelFeatures(map: MLMap, cx: number, cy: number, ax: number, l: Lettering, curve: number, props: Record<string, unknown>): Feature[] {
   const toLngLat = (x: number, y: number) => {
     const c = map.unproject([x, y]);
     return [c.lng, c.lat];
   };
-  if (!curve) return [{ type: 'Feature', geometry: { type: 'Point', coordinates: toLngLat(cx, cy) }, properties: props }];
+  const out: Feature[] = [];
+  const rule = (points: [number, number][]) =>
+    out.push({
+      type: 'Feature',
+      geometry: { type: 'LineString', coordinates: points.map(([x, y]) => toLngLat(x, y)) },
+      properties: { _layer: 'underline', _of: props._layer, _w: Math.max(0.6, l.size * UNDERLINE_WIDTH) },
+    });
 
-  const chars = [...text];
-  const adv = chars.map((ch) => advance(ch, font, size) + ls * size);
-  const total = adv.reduce((a, b) => a + b, 0) - ls * size;
+  if (!curve) {
+    const runs = capRuns(l.text, l.case);
+    const fields: Record<string, string> = {};
+    // Runs past the last field (words past the sixth) join it.
+    runs.forEach((r, i) => {
+      const k = `_r${Math.min(i, RUN_COUNT - 1)}`;
+      fields[k] = (fields[k] ?? '') + r;
+    });
+    out.push({ type: 'Feature', geometry: { type: 'Point', coordinates: toLngLat(cx, cy) }, properties: { ...props, ...fields } });
+    if (l.underline) {
+      const lh = l.size * 1.2;
+      const top = cy - (l.lines.length * lh) / 2;
+      const widest = Math.max(...l.lines);
+      l.lines.forEach((w, i) => {
+        const x0 = cx + ax - (l.left ? widest : w) / 2;
+        const y = top + (i + 0.5) * lh + l.size * UNDERLINE_DROP;
+        rule([[x0, y], [x0 + w, y]]);
+      });
+    }
+    return out;
+  }
+
+  const letters = charScales(l.text, l.case);
+  const adv = letters.map(({ ch, scale }) => advance(ch, l.font, l.size * scale) + l.ls * l.size);
+  const total = adv.reduce((a, b) => a + b, 0) - l.ls * l.size;
   const sag = sagFor(total, curve);
   const half = total / 2;
-  const out: Feature[] = [];
+  const along = (u: number) => {
+    const t = half ? u / half : 0;
+    return { y: sag * t * t - sag / 2, slope: half ? (2 * sag * t) / half : 0 };
+  };
   let x = -half;
-  chars.forEach((ch, i) => {
-    const u = x + (adv[i] - ls * size) / 2;
+  letters.forEach(({ ch, scale }, i) => {
+    const u = x + (adv[i] - l.ls * l.size) / 2;
     x += adv[i];
     if (ch === ' ') return;
-    const t = half ? u / half : 0;
-    const y = sag * t * t - sag / 2;
-    const slope = half ? (2 * sag * t) / half : 0;
+    const { y, slope } = along(u);
     out.push({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: toLngLat(cx + u, cy + y) },
-      properties: { ...props, _char: ch, _rot: (Math.atan(slope) * 180) / Math.PI },
+      properties: { ...props, _char: ch, _scale: scale, _rot: (Math.atan(slope) * 180) / Math.PI },
     });
   });
+  if (l.underline) {
+    const steps = 16;
+    rule(Array.from({ length: steps + 1 }, (_, i) => {
+      const u = -half + (total * i) / steps;
+      return [cx + u, cy + along(u).y + l.size * UNDERLINE_DROP] as [number, number];
+    }));
+  }
   return out;
 }
 
@@ -160,7 +212,7 @@ export async function fitLabels(map: MLMap, frame: Rect, s: Settings, nudge = tr
   await loadFonts(POINT_LABEL_LAYERS.map((id) => classFor(s, id).font));
   const seen = new Set<string>();
   // ax: offset from the anchor to the label box centre (POI text sits right of its dot).
-  const items: { f: MapGeoJSONFeature; box: Box; priority: number; text: string; font: string; size: number; ls: number; ax: number }[] = [];
+  const items: { f: MapGeoJSONFeature; box: Box; priority: number; l: Lettering; ax: number }[] = [];
   const searched = s.labels.searchedName.trim().toLowerCase();
   for (const f of raw) {
     if (f.geometry.type !== 'Point') continue;
@@ -172,22 +224,23 @@ export async function fitLabels(map: MLMap, frame: Rect, s: Settings, nudge = tr
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const { cls, font, spacing, maxWidth } = classFor(s, f.layer.id);
+    const look = classFor(s, f.layer.id);
+    const { font, spacing, maxWidth } = look;
     const isSearched = !!searched && text.toLowerCase() === searched;
-    const size = textSizeAt(cls.size, zoom) * (f.layer.id === 'label-water' ? waterSizeFactor(f) : 1) * (isSearched ? s.labels.searchedScale : 1);
-    const shown = s.labels.uppercase && f.layer.id !== 'label-poi' && f.layer.id !== 'label-peak' ? text.toUpperCase() : text;
+    const size = textSizeAt(look.size, zoom) * (f.layer.id === 'label-water' ? waterSizeFactor(f) : 1) * (isSearched ? s.labels.searchedScale : 1);
     const curve = curveFor(s, f.layer.id);
     // Curved labels are set on one line; straight ones may wrap.
-    const { w, h } = curve ? { w: measure(shown, font, size, spacing), h: size * 1.2 } : labelBox(shown, font, size, spacing, maxWidth);
+    const { w, h, lines } = curve ? { w: measure(text, font, size, spacing, look.case), h: size * 1.2, lines: [] } : labelBox(text, font, size, spacing, maxWidth, look.case);
     const p = map.project([lng, lat]);
-    const halo = s.labels.haloWidth;
+    const halo = look.halo.width;
     const bend = Math.abs(sagFor(w, curve)) / 2;
     const ax = f.layer.id === 'label-poi' && s.labels.poiMarker ? POI_TEXT_GAP * size + w / 2 : 0;
     const cx = p.x + ax;
     const box: Box = [cx - w / 2 - halo, p.y - h / 2 - halo - bend, cx + w / 2 + halo, p.y + h / 2 + halo + bend];
     const rank = Number(f.properties.rank ?? 99);
     const priority = isSearched ? -1 : POINT_LABEL_LAYERS.indexOf(f.layer.id) * 1000 + rank;
-    items.push({ f, box, priority, text: shown, font, size, ls: spacing, ax });
+    const l: Lettering = { text, font, size, ls: spacing, case: look.case, underline: look.underline, lines, left: ax !== 0 };
+    items.push({ f, box, priority, l, ax });
   }
 
   const accepted: Box[] = [];
@@ -195,7 +248,7 @@ export async function fitLabels(map: MLMap, frame: Rect, s: Settings, nudge = tr
   const emit = (it: (typeof items)[number], box: Box) => {
     accepted.push(box);
     const props = { ...it.f.properties, _layer: it.f.layer.id };
-    out.push(...labelFeatures(map, (box[0] + box[2]) / 2 - it.ax, (box[1] + box[3]) / 2, it.text, it.font, it.size, it.ls, curveFor(s, it.f.layer.id), props));
+    out.push(...labelFeatures(map, (box[0] + box[2]) / 2 - it.ax, (box[1] + box[3]) / 2, it.ax, it.l, curveFor(s, it.f.layer.id), props));
   };
 
   if (!nudge) {

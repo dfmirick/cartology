@@ -29,6 +29,36 @@ export function fontStyle(name: string): string {
   return /italic/i.test(name) ? 'italic' : /oblique/i.test(name) ? 'oblique' : 'normal';
 }
 
+// Style words that end a face name ("Old Standard TT Bold Italic") and aren't part of the family.
+const STYLE_WORDS = /\s+(regular|italic|oblique|bold|medium|light|thin|hairline|black|heavy|book|semibold|demibold|extrabold|ultrabold|extralight|ultralight|extra|ultra|semi|demi)$/i;
+
+/** A face name's family and whether it is bold (600 and up) and italic. */
+export function parseFace(name: string) {
+  let family = name.trim();
+  while (STYLE_WORDS.test(family)) family = family.replace(STYLE_WORDS, '');
+  return { family, bold: +fontWeight(name) >= 600, italic: fontStyle(name) !== 'normal' };
+}
+
+let faces: string[] = [];
+/** The face names that can be drawn: bundled fonts plus ones added from Google Fonts. */
+export function setFaces(list: string[]) {
+  faces = [...list];
+}
+
+/** Every family with at least one face, alphabetically, as every list in the panel. */
+export function families() {
+  return [...new Set(faces.map((f) => parseFace(f).family))].sort((a, b) => a.localeCompare(b));
+}
+
+/** The family's face closest to the asked weight and slant: a family with no bold face stays at its regular weight. */
+export function faceFor(family: string, bold: boolean, italic: boolean) {
+  const want = bold ? 700 : 400;
+  const mine = faces.filter((f) => parseFace(f).family === family);
+  if (!mine.length) return `${family} ${bold && italic ? 'Bold Italic' : bold ? 'Bold' : italic ? 'Italic' : 'Regular'}`;
+  const miss = (f: string) => Math.abs((+fontWeight(f) || 400) - want) + ((fontStyle(f) !== 'normal') !== italic ? 1000 : 0);
+  return mine.reduce((a, b) => (miss(b) < miss(a) ? b : a));
+}
+
 /** CSS font shorthand matching what MapLibre asks the canvas for. */
 export function cssFont(name: string, size: number) {
   return `${fontStyle(name)} ${fontWeight(name)} ${size}px "${name}"`;

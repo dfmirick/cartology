@@ -2,6 +2,7 @@ import type { StyleSpecification, LayerSpecification, ExpressionSpecification, F
 import type { FeatureCollection } from 'geojson';
 import { POI_GROUPS, type Settings, type LabelClass, type LineStyle, type AreaStyle, type Dash, type PoiGroup } from '../settings';
 import { rgb } from '../colors';
+import { labelLook, transformFor, SMALL_CAPS, type LabelKey } from '../labels/style';
 import { patternId } from './patterns';
 import { mergedUrl, minMergedZoom, NATIVE_BUILDING_ZOOM, TILES_URL } from './tiles';
 import type { Corners } from '../waterlines/render';
@@ -42,6 +43,15 @@ const notTunnel: ExpressionSpecification = ['!=', ['get', 'brunnel'], 'tunnel'];
 const isBridge: ExpressionSpecification = ['==', ['get', 'brunnel'], 'bridge'];
 const isPolygon: ExpressionSpecification = ['==', ['geometry-type'], 'Polygon'];
 const isLetter: ExpressionSpecification = ['has', '_char'];
+
+// Fitted straight labels carry their text as runs _r0, _r1, … that alternate full size and small caps (labels/style.ts capRuns).
+export const RUN_COUNT = 12;
+const RUNS_FIELD = ['format', ...Array.from({ length: RUN_COUNT }, (_, i) => [['coalesce', ['get', `_r${i}`], ''], i % 2 ? { 'font-scale': SMALL_CAPS } : {}]).flat()];
+
+// A per-letter label's size times its letter's _scale (small caps), inside the zoom ramp where there is one.
+const SCALE: ExpressionSpecification = ['coalesce', ['get', '_scale'], 1];
+const timesScale = (size: any): any =>
+  Array.isArray(size) && size[0] === 'interpolate' ? [...size.slice(0, 3), ...size.slice(3).map((v: unknown, i: number) => (i % 2 ? ['*', v, SCALE] : v))] : ['*', size, SCALE];
 
 // Dash arrays are in multiples of line width.
 const DASH_ARRAYS: Record<Dash, number[] | undefined> = { solid: undefined, dashed: [4, 3], dotted: [0.1, 2.2], 'dash-dot': [4, 2, 0.1, 2] };
@@ -225,9 +235,13 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
   });
 
   // --- labels ---
-  const [hr, hg, hb] = rgb(p.halo);
-  const halo = { 'text-halo-color': `rgba(${hr}, ${hg}, ${hb}, ${lb.haloOpacity})`, 'text-halo-width': lb.haloWidth, 'text-halo-blur': lb.haloBlur };
-  const transform = lb.uppercase ? 'uppercase' : 'none';
+  const look = (k: LabelKey) => labelLook(s, k);
+  // Each class has its own halo (labels/style.ts); a label layer's id is label-<class>.
+  const haloPaint = (k: LabelKey) => {
+    const h = look(k).halo;
+    const [hr, hg, hb] = rgb(h.color);
+    return { 'text-halo-color': `rgba(${hr}, ${hg}, ${hb}, ${h.opacity})`, 'text-halo-width': h.width, 'text-halo-blur': h.blur };
+  };
   const density = { 'text-padding': lb.padding, 'text-allow-overlap': lb.allowOverlap };
 
   // The last searched place is drawn larger and placed first, so other labels give way.
@@ -251,13 +265,17 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
       'source-layer': sourceLayer,
       filter,
       layout: { visibility: vis(show), 'text-field': NAME, 'text-font': [font], ...density, ...layout },
-      paint: { 'text-color': color, ...halo },
+      paint: { 'text-color': color, ...haloPaint(id.replace('label-', '') as LabelKey) },
     } as LayerSpecification);
 
-  symbol('label-street', { source: 'omt', minzoom: lb.street.minzoom }, 'transportation_name', cls('primary', 'secondary', 'tertiary', 'minor', 'trunk'), lb.street.show, lb.streetFont, {
+  // Street names are drawn by MapLibre itself, so their small caps enlarge only the first letter, and they can't be underlined.
+  const st = look('street');
+  symbol('label-street', { source: 'omt', minzoom: lb.street.minzoom }, 'transportation_name', cls('primary', 'secondary', 'tertiary', 'minor', 'trunk'), lb.street.show, st.font, {
+    ...(st.case === 'small' ? { 'text-field': ['format', ['slice', NAME, 0, 1], {}, ['slice', NAME, 1], { 'font-scale': SMALL_CAPS }] } : {}),
     'symbol-placement': 'line',
-    'text-size': textSize(lb.street.size),
-    'text-letter-spacing': lb.letterSpacing * 0.4,
+    'text-size': textSize(st.size),
+    'text-letter-spacing': st.spacing,
+    'text-transform': transformFor(st.case),
     'text-max-angle': 30,
   });
 
@@ -271,48 +289,50 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
     'source-layer': 'poi',
     filter: poiFilter,
     layout: { visibility: vis(poiShow && lb.poiMarker) },
-    paint: { 'circle-color': p.label, 'circle-radius': Math.max(1, lb.poi.size * 0.18), 'circle-stroke-color': p.halo, 'circle-stroke-width': 0.8 },
+    paint: { 'circle-color': p.label, 'circle-radius': Math.max(1, look('poi').size * 0.18), 'circle-stroke-color': p.halo, 'circle-stroke-width': 0.8 },
   } as LayerSpecification);
-  symbol('label-poi', labelSrc(lb.poi), 'poi', poiFilter, poiShow, lb.poiFont, {
-    'text-size': textSize(lb.poi.size),
-    'text-letter-spacing': lb.letterSpacing * 0.3,
+  symbol('label-poi', labelSrc(lb.poi), 'poi', poiFilter, poiShow, look('poi').font, {
+    'text-size': textSize(look('poi').size),
+    'text-letter-spacing': look('poi').spacing,
+    'text-transform': transformFor(look('poi').case),
     'text-max-width': 8,
     'symbol-sort-key': sortKey,
     ...(lb.poiMarker ? { 'text-anchor': 'left', 'text-offset': [POI_TEXT_GAP, 0] } : {}),
   });
 
-  symbol('label-water', { source: 'omt', minzoom: lb.water.minzoom }, 'water_name', ['all'], lb.water.show, lb.waterFont, {
-    'text-size': scaled(['match', ['get', 'class'], ['ocean', 'sea'], lb.water.size * 1.4, ['bay', 'strait'], lb.water.size * 1.15, lb.water.size]),
-    'text-letter-spacing': lb.letterSpacing,
-    'text-transform': transform,
+  symbol('label-water', { source: 'omt', minzoom: lb.water.minzoom }, 'water_name', ['all'], lb.water.show, look('water').font, {
+    'text-size': scaled(['match', ['get', 'class'], ['ocean', 'sea'], look('water').size * 1.4, ['bay', 'strait'], look('water').size * 1.15, look('water').size]),
+    'text-letter-spacing': look('water').spacing,
+    'text-transform': transformFor(look('water').case),
     'text-max-width': 8,
     'symbol-sort-key': sortKey,
   }, p.waterLabel);
 
-  const place = (id: string, filter: ExpressionSpecification, c: LabelClass, font: string, spacing: number) =>
-    symbol(id, labelSrc(c), 'place', filter, c.show, font, {
-      'text-size': textSize(c.size),
-      'text-letter-spacing': lb.letterSpacing * spacing,
-      'text-transform': transform,
+  const place = (id: string, filter: ExpressionSpecification, k: LabelKey) =>
+    symbol(id, labelSrc(lb[k]), 'place', filter, lb[k].show, look(k).font, {
+      'text-size': textSize(look(k).size),
+      'text-letter-spacing': look(k).spacing,
+      'text-transform': transformFor(look(k).case),
       'text-max-width': 10,
       'symbol-sort-key': sortKey,
     });
   // Hills: mixed-case italic like the reference's "Corey's Hill"; mountain_peak isn't in the merged label data.
-  symbol('label-peak', { source: 'omt', minzoom: lb.peak.minzoom }, 'mountain_peak', ['all', cls('peak', 'volcano', 'saddle', 'ridge', 'cliff'), ['has', 'name']], lb.peak.show, lb.waterFont, {
-    'text-size': textSize(lb.peak.size),
-    'text-letter-spacing': lb.letterSpacing * 0.3,
+  symbol('label-peak', { source: 'omt', minzoom: lb.peak.minzoom }, 'mountain_peak', ['all', cls('peak', 'volcano', 'saddle', 'ridge', 'cliff'), ['has', 'name']], lb.peak.show, look('peak').font, {
+    'text-size': textSize(look('peak').size),
+    'text-letter-spacing': look('peak').spacing,
+    'text-transform': transformFor(look('peak').case),
     'text-max-width': 8,
     'symbol-sort-key': sortKey,
   });
 
   // OpenMapTiles marks national (2) and state/provincial (3–4) capitals.
   const isCapital: ExpressionSpecification = ['in', ['get', 'capital'], ['literal', [2, 3, 4]]];
-  place('label-island', cls('island'), lb.island, lb.waterFont, 0.6);
-  place('label-suburb', cls('suburb', 'borough', 'neighbourhood', 'quarter'), lb.suburb, lb.placeFont, 0.8);
-  place('label-village', cls('village', 'hamlet'), lb.village, lb.placeFont, 1);
-  place('label-town', cls('town'), lb.town, lb.placeFont, 1.2);
-  place('label-city', ['all', cls('city'), ['!', isCapital]], lb.city, lb.cityFont, 1.4);
-  place('label-capital', ['all', cls('city'), isCapital], lb.capital, lb.capitalFont, 1.5);
+  place('label-island', cls('island'), 'island');
+  place('label-suburb', cls('suburb', 'borough', 'neighbourhood', 'quarter'), 'suburb');
+  place('label-village', cls('village', 'hamlet'), 'village');
+  place('label-town', cls('town'), 'town');
+  place('label-city', ['all', cls('city'), ['!', isCapital]], 'city');
+  place('label-capital', ['all', cls('city'), isCapital], 'capital');
 
   // Point labels are drawn from `data` copies, all halos before all text, so no halo covers another label's text.
   sources.fitted = { type: 'geojson', data: extras.labels.data };
@@ -325,7 +345,9 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
     delete straight.minzoom;
     straight.layout = { ...straight.layout, 'text-allow-overlap': true, 'text-ignore-placement': true };
     const curved: any = { ...structuredClone(straight), id: `${id}-fit-curve`, filter: ['all', ['==', ['get', '_layer'], id], isLetter] };
-    curved.layout = { ...curved.layout, ...LETTER_LAYOUT };
+    curved.layout = { ...curved.layout, ...LETTER_LAYOUT, 'text-size': timesScale(curved.layout['text-size']) };
+    // Fitted text arrives already cased, in runs that alternate full size and small caps.
+    straight.layout = { ...straight.layout, 'text-field': RUNS_FIELD, 'text-transform': 'none' };
     // A sort key makes MapLibre drop per-letter symbols entirely.
     delete curved.layout['symbol-sort-key'];
     delete curved.layout['text-max-width'];
@@ -337,7 +359,25 @@ export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification
     if (extras.labels.mode === 'ghost') orig.paint = { ...orig.paint, 'text-opacity': 0 };
     else orig.layout = { ...orig.layout, visibility: 'none' };
   }
-  layers.push(...halos, ...texts);
+  // Underlines come from labels/fit.ts as lines, in the label's colour over a halo of its own.
+  const underline = {
+    id: 'label-underline',
+    type: 'line',
+    source: 'fitted',
+    filter: ['==', ['get', '_layer'], 'underline'],
+    paint: { 'line-color': ['case', ['==', ['get', '_of'], 'label-water'], p.waterLabel, p.label], 'line-width': ['get', '_w'] },
+  } as LayerSpecification;
+  const perLabel = (f: (k: LabelKey) => unknown, fallback: unknown) => ['match', ['get', '_of'], ...POINT_LABEL_LAYERS.flatMap((id) => [id, f(id.replace('label-', '') as LabelKey)]), fallback];
+  halos.push({
+    ...(underline as object),
+    id: 'label-underline-halo',
+    paint: {
+      'line-color': perLabel((k) => haloPaint(k)['text-halo-color'], 'rgba(0, 0, 0, 0)'),
+      'line-width': ['+', ['get', '_w'], perLabel((k) => look(k).halo.width * 2, 0)],
+      'line-blur': perLabel((k) => look(k).halo.blur, 0),
+    },
+  } as unknown as LayerSpecification);
+  layers.push(...halos, underline, ...texts);
 
   // No glyph server: MapLibre draws glyphs from the web fonts in fonts.ts, at double resolution.
   return { version: 8, sources, layers };

@@ -1,5 +1,6 @@
-import type { Settings } from './settings';
-import { cssFont, loadFonts } from './fonts';
+import { TEXT_SIZE, type LabelCase, type PosterLettering, type PosterTextKey, type Settings } from './settings';
+import { cssFont, faceFor, loadFonts } from './fonts';
+import { cased, charScales } from './labels/style';
 
 // The map sits inside the poster, inset by the margins, which carry a border, a
 // title and a footer. drawDecor() is shared by the Preview overlay and the export.
@@ -35,30 +36,99 @@ export function currentMonthYear() {
   return new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 }
 
-// Height of the actual ink above and below the baseline, for optical centring.
-function inkExtent(ctx: CanvasRenderingContext2D, text: string) {
-  const m = ctx.measureText(text);
-  return { ascent: m.actualBoundingBoxAscent, descent: m.actualBoundingBoxDescent };
+interface Lettering {
+  face: string;
+  size: number; // px
+  spacing: number; // px between letters
+  case: LabelCase;
+  underline: boolean;
+  curve: number; // -1..1, positive bows upward ∩
 }
 
-/** Draws text with letter spacing, aligned left/center/right at x, on baseline y. */
-function spacedText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, spacing: number, align: 'left' | 'center' | 'right') {
-  const chars = [...text];
-  const widths = chars.map((c) => ctx.measureText(c).width);
-  const total = widths.reduce((a, b) => a + b, 0) + spacing * Math.max(0, chars.length - 1);
-  let cx = align === 'left' ? x : align === 'right' ? x - total : x - total / 2;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  chars.forEach((c, i) => {
-    ctx.fillText(c, cx, y);
-    cx += widths[i] + spacing;
+/** A line's lettering: its own values where it has them, the Text Default's (poster.style) otherwise. */
+export function posterLook(s: Settings, k: PosterTextKey): PosterLettering {
+  const d = s.poster.style, t = s.poster[k];
+  return {
+    font: t.font ?? d.font,
+    bold: t.bold ?? d.bold,
+    italic: t.italic ?? d.italic,
+    underline: t.underline ?? d.underline,
+    case: t.case ?? d.case,
+    size: t.size ?? d.size * TEXT_SIZE[k],
+    letterSpacing: t.letterSpacing ?? d.letterSpacing,
+    curve: t.curve ?? d.curve,
+  };
+}
+
+const lettering = (t: PosterLettering, size: number): Lettering => ({
+  face: faceFor(t.font, t.bold, t.italic),
+  size,
+  spacing: t.letterSpacing * size,
+  case: t.case,
+  underline: t.underline,
+  curve: t.curve,
+});
+
+/** Each letter (cased, small caps smaller) with its advance, the set width, and how far a curve bends it, as labels do (labels/fit.ts). */
+function setLetters(ctx: CanvasRenderingContext2D, text: string, l: Lettering) {
+  const letters = charScales(text, l.case).map(({ ch, scale }) => {
+    ctx.font = cssFont(l.face, l.size * scale);
+    return { ch, font: ctx.font, width: ctx.measureText(ch).width };
   });
+  const width = letters.reduce((a, b) => a + b.width, 0) + l.spacing * Math.max(0, letters.length - 1);
+  return { letters, width, sag: l.curve * width * 0.12 };
+}
+
+/** Ink above and below the baseline at the text's middle, curve included, for optical centring. */
+function inkExtent(ctx: CanvasRenderingContext2D, text: string, l: Lettering) {
+  ctx.font = cssFont(l.face, l.size);
+  const m = ctx.measureText(cased(text, l.case));
+  const { width, sag } = setLetters(ctx, text, l);
+  return { ascent: m.actualBoundingBoxAscent + Math.max(0, -sag), descent: m.actualBoundingBoxDescent + Math.max(0, sag), width, sag };
+}
+
+/** Draws text aligned left/center/right at x, its middle on baseline y: spaced, cased, bent along the curve, underlined if asked. */
+function spacedText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, l: Lettering, align: 'left' | 'center' | 'right') {
+  const { letters, width, sag } = setLetters(ctx, text, l);
+  const start = align === 'left' ? x : align === 'right' ? x - width : x - width / 2;
+  const half = width / 2;
+  // Height and slope of the baseline at u px from the middle: a parabola whose ends sit `sag` below it.
+  const along = (u: number) => (half ? { dy: (sag * u * u) / (half * half), slope: (2 * sag * u) / (half * half) } : { dy: 0, slope: 0 });
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'alphabetic';
+  let cx = start;
+  for (const { ch, font, width: w } of letters) {
+    const u = cx + w / 2 - (start + half);
+    const { dy, slope } = along(u);
+    ctx.font = font;
+    ctx.save();
+    ctx.translate(start + half + u, y + dy);
+    ctx.rotate(Math.atan(slope));
+    ctx.fillText(ch, 0, 0);
+    ctx.restore();
+    cx += w + l.spacing;
+  }
+  if (l.underline) {
+    const drop = l.size * 0.12, thick = Math.max(1, l.size * 0.05);
+    if (!sag) ctx.fillRect(start, y + drop, width, thick);
+    else {
+      ctx.beginPath();
+      for (let i = 0; i <= 24; i++) {
+        const u = -half + (width * i) / 24;
+        ctx.lineTo(start + half + u, y + along(u).dy + drop + thick / 2);
+      }
+      ctx.lineWidth = thick;
+      ctx.strokeStyle = ctx.fillStyle;
+      ctx.stroke();
+    }
+  }
 }
 
 /** Paints margins, border, title and footer in canvas px; `s` must be effective settings. */
 export async function drawDecor(ctx: CanvasRenderingContext2D, s: Settings, poster: Rect, map: Rect, pxPerInch: number) {
   const P = s.poster;
-  await loadFonts([P.title.font, P.footer.font]);
+  const look = { title: posterLook(s, 'title'), subtitle: posterLook(s, 'subtitle'), credits: posterLook(s, 'credits'), date: posterLook(s, 'date') };
+  await loadFonts(Object.values(look).map((t) => faceFor(t.font, t.bold, t.italic)));
   const pt = (v: number) => (v / 72) * pxPerInch;
   ctx.save();
 
@@ -86,54 +156,55 @@ export async function drawDecor(ctx: CanvasRenderingContext2D, s: Settings, post
   ctx.fillStyle = P.textColor;
   const alignX = (a: 'left' | 'center' | 'right') => (a === 'left' ? map.x : a === 'right' ? map.x + map.width : poster.x + poster.width / 2);
 
-  // Title and subtitle, centred on their ink between the poster's top edge and the border.
-  const T = P.title;
-  const title = (T.text || s.labels.searchedName).trim();
-  if (T.show && title) {
-    const ts = pt(T.size), ss = pt(T.subtitleSize);
-    const main = T.uppercase ? title.toUpperCase() : title;
-    const sub = T.uppercase ? T.subtitle.trim().toUpperCase() : T.subtitle.trim();
-    ctx.font = cssFont(T.font, ts);
-    const mi = inkExtent(ctx, main);
-    let si = { ascent: 0, descent: 0 };
-    if (sub) {
-      ctx.font = cssFont(T.font, ss);
-      si = inkExtent(ctx, sub);
-    }
-    const gap = sub ? ss * 0.6 : 0;
-    const block = mi.ascent + mi.descent + (sub ? gap + si.ascent + si.descent : 0);
+  // Title and subtitle, centred as one block on their ink between the poster's top edge and the border.
+  const T = P.title, S = P.subtitle;
+  const heads = [
+    { text: T.show ? (T.text || s.labels.searchedName).trim() : '', l: lettering(look.title, pt(look.title.size)) },
+    { text: S.show ? S.text.trim() : '', l: lettering(look.subtitle, pt(look.subtitle.size)) },
+  ]
+    .filter((h) => h.text)
+    .map((h) => ({ ...h, ink: inkExtent(ctx, h.text, h.l) }));
+  if (heads.length) {
+    const gap = heads.length > 1 ? heads[1].l.size * 0.6 : 0;
+    const block = heads.reduce((a, h) => a + h.ink.ascent + h.ink.descent, gap);
     const bandTop = poster.y, bandBottom = map.y - borderOut;
-    const top = (bandTop + bandBottom) / 2 - block / 2 + pt(T.offset);
-    ctx.font = cssFont(T.font, ts);
-    spacedText(ctx, main, alignX(T.align), top + mi.ascent, T.letterSpacing * ts, T.align);
-    if (sub) {
-      ctx.font = cssFont(T.font, ss);
-      spacedText(ctx, sub, alignX(T.align), top + mi.ascent + mi.descent + gap + si.ascent, T.letterSpacing * ss, T.align);
+    let y = (bandTop + bandBottom) / 2 - block / 2 + pt(T.offset);
+    for (const h of heads) {
+      spacedText(ctx, h.text, alignX(T.align), y + h.ink.ascent, h.l, T.align);
+      y += h.ink.ascent + h.ink.descent + gap;
     }
   }
 
-  // Footer: credits left and date right, a set gap below the border (inside the map if there's no room).
-  const F = P.footer;
-  const fs = pt(F.size);
-  const lh = fs * 1.25;
-  ctx.font = cssFont(F.font, fs);
-  const credit = F.attributionText || DEFAULT_ATTRIBUTION;
-  const date = F.dateText || currentMonthYear();
-  const ink = inkExtent(ctx, `${credit}${date}`);
+  // Credits left and date right, each a set gap below the border (inside the map if there's no room).
+  const C = P.credits, D = P.date;
+  const credit = C.text || DEFAULT_ATTRIBUTION;
+  const date = D.text || currentMonthYear();
+  const cl = lettering(look.credits, pt(look.credits.size)), dl = lettering(look.date, pt(look.date.size));
   // The credit wraps at its " · " separators where it would run into the date.
-  const room = map.width - (F.date ? ctx.measureText(date).width + fs * 2 : 0);
+  const room = map.width - (D.show ? inkExtent(ctx, date, dl).width + cl.size * 2 : 0);
   const lines: string[] = [];
-  for (const part of F.attribution ? credit.split(' · ') : []) {
+  for (const part of C.show ? credit.split(' · ') : []) {
     const last = lines[lines.length - 1];
-    if (last && ctx.measureText(`${last} · ${part}`).width <= room) lines[lines.length - 1] = `${last} · ${part}`;
+    if (last && setLetters(ctx, `${last} · ${part}`, cl).width <= room) lines[lines.length - 1] = `${last} · ${part}`;
     else lines.push(part);
   }
-  const below = map.y + map.height + borderOut + pt(F.offset);
-  const fits = below + ink.ascent + Math.max(0, lines.length - 1) * lh + ink.descent <= poster.y + poster.height;
-  const inset = fits ? 0 : fs * 0.8;
-  const baseline = fits ? below + ink.ascent : map.y + map.height - inset - ink.descent;
-  if (F.date) spacedText(ctx, date, map.x + map.width - inset, baseline, 0, 'right');
-  lines.forEach((line, i) => spacedText(ctx, line, map.x + inset, fits ? baseline + i * lh : baseline - (lines.length - 1 - i) * lh, 0, 'left'));
+  const foot = (t: { offset: number }, lines: string[], l: Lettering, align: 'left' | 'right') => {
+    if (!lines.length) return;
+    const lh = l.size * 1.25;
+    // Baselines sit a cap height below the gap, so credits and date in the same lettering line up.
+    ctx.font = cssFont(l.face, l.size);
+    const ascent = ctx.measureText('H').actualBoundingBoxAscent + Math.max(0, -setLetters(ctx, lines[0], l).sag);
+    const descent = inkExtent(ctx, lines[lines.length - 1], l).descent;
+    const below = map.y + map.height + borderOut + pt(t.offset);
+    const span = (lines.length - 1) * lh;
+    const fits = below + ascent + span + descent <= poster.y + poster.height;
+    const inset = fits ? 0 : l.size * 0.8;
+    const first = fits ? below + ascent : map.y + map.height - inset - descent - span;
+    const x = align === 'left' ? map.x + inset : map.x + map.width - inset;
+    lines.forEach((line, i) => spacedText(ctx, line, x, first + i * lh, l, align));
+  };
+  if (D.show) foot(D, [date], dl, 'right');
+  foot(C, lines, cl, 'left');
   ctx.restore();
 }
 

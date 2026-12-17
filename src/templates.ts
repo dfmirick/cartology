@@ -1,4 +1,4 @@
-import { DEFAULTS, THEMES, applyTheme, merge, type AreaStyle, type DeepPartial, type Layers, type Settings, type Theme } from './settings';
+import { DEFAULTS, THEMES, applyTheme, merge, type AreaStyle, type DeepPartial, type Layers, type PosterLettering, type PosterText, type Settings, type Theme } from './settings';
 
 // Built-in starting points. A template is a colour theme plus overrides on the
 // defaults; applying one keeps the place, the poster size and the title text.
@@ -25,6 +25,12 @@ const INK_TRACE: Theme = {
 
 // Measured from a reference export (Stoneham, 18x24 in at 300 DPI): Monochrome Ink with sepia boundaries.
 const TOWN_PLAN: Theme = THEMES['Monochrome Ink'];
+
+// Water names, islands and hills in a family's italic.
+const italicIn = (font: string) => Object.fromEntries((['water', 'island', 'peak'] as const).map((k) => [k, { font }]));
+// The title and subtitle follow the Text Default, so a template letters them there, the title at its own size if given; the credits and the date share a look of their own.
+const titled = (look: DeepPartial<PosterLettering>, size?: number) => ({ style: look, ...(size ? { title: { size } } : {}) });
+const footed = (look: DeepPartial<PosterText>) => ({ credits: look, date: look });
 // Boundaries keep Sepia 1875's brown, at every admin level, in the old single dash-dot rule.
 const PLAN_BOUNDARY = { color: '#5e4c37', opacity: 0.85, dash: 'dash-dot' as const };
 
@@ -50,13 +56,7 @@ export const TEMPLATES: Record<string, Template> = {
         town: { show: false },
       }),
       labels: {
-        placeFont: 'IM Fell English Regular',
-        capitalFont: 'IM Fell English Regular',
-        cityFont: 'IM Fell English Regular',
-        waterFont: 'IM Fell English Italic',
-        uppercase: false,
-        letterSpacing: 0.08,
-        waterCurve: 0,
+        style: { font: 'IM Fell English', bold: false, case: 'title', letterSpacing: 0.08 },
         water: { size: 17 },
         island: { size: 12 },
         village: { show: false },
@@ -65,7 +65,7 @@ export const TEMPLATES: Record<string, Template> = {
       paper: { grain: 0.35 },
       poster: {
         border: 'double',
-        title: { font: 'IM Fell English Regular', uppercase: false, letterSpacing: 0.05, size: 60 },
+        ...titled({ font: 'IM Fell English', bold: false, case: 'title', letterSpacing: 0.05 }, 60),
       },
     },
   },
@@ -83,18 +83,14 @@ export const TEMPLATES: Record<string, Template> = {
         town: { dash: 'dashed' },
       }),
       labels: {
-        placeFont: 'Old Standard TT Regular',
-        capitalFont: 'Old Standard TT Regular',
-        cityFont: 'Old Standard TT Regular',
-        waterFont: 'Old Standard TT Italic',
-        letterSpacing: 0.35,
-        haloWidth: 1,
+        style: { bold: false, letterSpacing: 0.35, haloWidth: 1 },
+        ...italicIn('Old Standard TT'),
       },
       paper: { grain: 0.12 },
       poster: {
         border: 'single',
-        title: { font: 'Old Standard TT Regular', letterSpacing: 0.6, size: 54 },
-        footer: { font: 'Old Standard TT Italic' },
+        ...titled({ bold: false, letterSpacing: 0.6 }, 54),
+        ...footed({ font: 'Old Standard TT' }),
       },
     },
   },
@@ -118,15 +114,15 @@ export const TEMPLATES: Record<string, Template> = {
         town: { width: 1.3, opacity: 0.85, dash: 'dash-dot' },
       }),
       labels: {
-        placeFont: 'Old Standard TT Regular',
-        capitalFont: 'Old Standard TT Bold',
-        cityFont: 'Old Standard TT Bold',
-        waterFont: 'Old Standard TT Italic',
+        style: { bold: false },
+        capital: { bold: true },
+        city: { bold: true },
+        ...italicIn('Old Standard TT'),
       },
       poster: {
         border: 'single',
-        title: { font: 'Old Standard TT Regular', uppercase: false, letterSpacing: 0.1, size: 58 },
-        footer: { font: 'Old Standard TT Italic' },
+        ...titled({ bold: false, case: 'title', letterSpacing: 0.1 }, 58),
+        ...footed({ font: 'Old Standard TT' }),
       },
     },
   },
@@ -149,18 +145,15 @@ export const TEMPLATES: Record<string, Template> = {
         rail: { ties: true },
       }),
       labels: {
-        placeFont: 'IM Fell DW Pica Regular',
-        capitalFont: 'IM Fell DW Pica Regular',
-        cityFont: 'IM Fell DW Pica Regular',
-        waterFont: 'IM Fell DW Pica Italic',
-        haloWidth: 1.2,
+        style: { font: 'Jost', bold: false, haloWidth: 1.2 },
+        ...italicIn('IM Fell DW Pica'),
       },
       paper: { grain: 0.1 },
       poster: {
         border: 'single',
         borderWidth: 0.75,
-        title: { font: 'IM Fell DW Pica Regular', letterSpacing: 0.4 },
-        footer: { font: 'IM Fell DW Pica Italic' },
+        ...titled({ font: 'IM Fell DW Pica', bold: false, letterSpacing: 0.4 }),
+        ...footed({ font: 'IM Fell DW Pica' }),
       },
     },
   },
@@ -185,7 +178,7 @@ export const TEMPLATES: Record<string, Template> = {
         building: { minzoom: 12, outlineWidth: 0.2 },
       },
       labels: {
-        letterSpacing: 0,
+        style: { letterSpacing: 0 },
         framePadding: 8,
         town: { size: 12 },
         village: { show: false },
@@ -197,7 +190,8 @@ export const TEMPLATES: Record<string, Template> = {
         border: 'double',
         borderWidth: 1,
         title: { show: false },
-        footer: { size: 14 },
+        subtitle: { show: false },
+        ...footed({ size: 14 }),
       },
     },
   },
@@ -213,8 +207,8 @@ export function applyTemplate(current: Settings, t: Template): Settings {
   next.export = current.export;
   next.labels.searchedName = current.labels.searchedName;
   next.poster.title.text = current.poster.title.text;
-  next.poster.title.subtitle = current.poster.title.subtitle;
-  next.poster.footer.attributionText = current.poster.footer.attributionText;
-  next.poster.footer.dateText = current.poster.footer.dateText;
+  next.poster.subtitle.text = current.poster.subtitle.text;
+  next.poster.credits.text = current.poster.credits.text;
+  next.poster.date.text = current.poster.date.text;
   return next;
 }

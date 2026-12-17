@@ -1,5 +1,6 @@
-// Downloads the bundled period serif fonts (all SIL OFL, from the google/fonts repo)
-// into public/fonts/ttf. MapLibre renders labels straight from them as web fonts.
+// Downloads the bundled fonts (period serifs plus Jost, the Ink Trace place-label font;
+// all SIL OFL, from the google/fonts repo) into public/fonts/ttf. MapLibre renders
+// labels straight from them as web fonts.
 // Inter, the panel's own font, goes to public/fonts/ui and stays out of the label font list.
 // More fonts can be added at runtime from the app's Google Fonts search.
 
@@ -23,6 +24,14 @@ const FONTS = [
   { name: 'Old Standard TT Bold', file: 'oldstandardtt/OldStandard-Bold.ttf' },
   { name: 'Libre Caslon Text Regular', file: 'librecaslontext/LibreCaslonText[wght].ttf' },
   { name: 'Libre Caslon Text Italic', file: 'librecaslontext/LibreCaslonText-Italic[wght].ttf' },
+  // Variable fonts list one face per weight from the same file: the browser takes the weight
+  // from the name ("Bold" is 700, fonts.ts), so the Bold toggle finds a real bold face.
+  { name: 'Libre Caslon Text Bold', file: 'librecaslontext/LibreCaslonText[wght].ttf' },
+  { name: 'Libre Caslon Text Bold Italic', file: 'librecaslontext/LibreCaslonText-Italic[wght].ttf' },
+  { name: 'Jost Medium', file: 'jost/Jost[wght].ttf' },
+  { name: 'Jost Medium Italic', file: 'jost/Jost-Italic[wght].ttf' },
+  { name: 'Jost Bold', file: 'jost/Jost[wght].ttf' },
+  { name: 'Jost Bold Italic', file: 'jost/Jost-Italic[wght].ttf' },
 ];
 // Variable in weight and optical size, so the panel's 400/500/600 and small sizes come from one file each.
 const UI_FONTS = [
