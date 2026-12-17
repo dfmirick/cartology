@@ -8,11 +8,11 @@ web
 
 ## Users
 
-Primarily the author, making print posters of places they care about; secondarily friends who should be able to pick the tool up and make a poster without a walkthrough. Users work on a desktop browser, searching a place, framing it, styling the map and exporting a print-resolution PNG.
+Primarily the author, making print posters of places they care about; secondarily friends who should be able to pick the tool up and make a poster without a walkthrough. Users work on a desktop browser, searching a place, framing it, styling the map and exporting a print-resolution PNG, JPEG or PDF.
 
 ## Product Purpose
 
-An interactive map styled after 19th-century engraved maps that exports print-resolution poster PNGs. Success is a poster worth printing and hanging, reached by adjusting a handful of controls rather than fighting the interface.
+An interactive map styled after 19th-century engraved maps that exports print-resolution posters as PNG, JPEG or PDF. Success is a poster worth printing and hanging, reached by adjusting a handful of controls rather than fighting the interface.
 
 ## Positioning
 

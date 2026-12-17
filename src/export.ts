@@ -32,6 +32,8 @@ export function maxCanvasDim(): number {
   return cachedMaxCanvasDim;
 }
 
+export const overGpuLimit = (width: number, height: number, max: number) => `${width} × ${height} px is over this GPU’s ${max} px limit. Lower the size or DPI.`;
+
 export function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -121,7 +123,7 @@ export async function renderPoster(settings: Settings, layout: PosterLayout, onP
   const original = s.mode === 'original';
   const { width: outW, height: outH } = exportPixels(s);
   const maxDim = maxCanvasDim();
-  if (outW > maxDim || outH > maxDim) throw new Error(`Output ${outW}×${outH}px exceeds this GPU's limit of ${maxDim}px per side. Lower the DPI or size.`);
+  if (outW > maxDim || outH > maxDim) throw new Error(overGpuLimit(outW, outH, maxDim));
   const ratio = outW / layout.poster.width;
   const pxPerInch = layout.pxPerInch * ratio;
   const area = original ? layout.poster : layout.map;

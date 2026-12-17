@@ -170,7 +170,7 @@ export function numberBox(opts: NumberBoxOptions) {
   const input = el('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', 'aria-label': opts.label });
   const unit = el('span', { class: 'unit', 'aria-hidden': 'true' });
   const step = arrowStep(opts.step);
-  const ok = (v: number) => Number.isFinite(v) && (opts.valid?.(v) ?? true);
+  const ok = (v: number) => Number.isFinite(v) && !(v < (opts.min ?? -Infinity) || v > (opts.max ?? Infinity)) && (opts.valid?.(v) ?? true);
   const current = () => {
     const typed = parseFloat(input.value);
     return Number.isFinite(typed) ? typed : opts.read();
@@ -280,7 +280,7 @@ export class Panel {
   constructor(
     private root: HTMLElement,
     private settings: () => Settings,
-    private onChange: (path: Path, kind: ChangeKind) => void,
+    private onChange: (paths: Path[], kind: ChangeKind) => void,
     private defaults: () => Settings,
     private look: () => Settings = settings,
   ) {}
@@ -313,18 +313,19 @@ export class Panel {
 
   private set(path: Path, value: unknown) {
     setPath(this.settings(), path, value);
-    this.onChange(path, kindFor(path));
+    this.onChange([path], kindFor(path));
     this.refresh();
   }
 
   private setAll(paths: Path[], valueOf: (path: Path) => unknown) {
-    const kinds = new Map<ChangeKind, Path>();
+    const kinds = new Map<ChangeKind, Path[]>();
     for (const path of paths) {
       setPath(this.settings(), path, valueOf(path));
-      kinds.set(kindFor(path), path);
+      const kind = kindFor(path);
+      kinds.set(kind, [...(kinds.get(kind) ?? []), path]);
     }
     this.refresh();
-    for (const [kind, path] of kinds) this.onChange(path, kind);
+    for (const [kind, changed] of kinds) this.onChange(changed, kind);
   }
 
   private reset(paths: Path[]) {
@@ -469,14 +470,21 @@ export class Panel {
 
   private toggle(path: Path, label: string, hint?: Hint) {
     const box = el('span', { class: 'ctl-check' }, this.check(path, label));
-    if (hint) box.prepend(this.infoButton(() => hint.hot() && hint.act(), () => ({ text: textOf(hint.text), hot: hint.hot() })));
+    if (hint) {
+      const act = () => {
+        if (hint.hot()) hint.act();
+      };
+      box.prepend(this.infoButton(act, () => ({ text: textOf(hint.text), hot: hint.hot() })));
+    }
     return row(label, this.resetButton(path, label), box);
   }
 
   private force(path: Path, info: ForceInfo) {
     const label = 'Force show';
     const button = this.infoButton(
-      () => info.off() && info.restore(),
+      () => {
+        if (info.off()) info.restore();
+      },
       () => {
         const off = info.off();
         return { hot: !!off, text: off ?? textOf(info.note) };
@@ -485,7 +493,7 @@ export class Panel {
     return row(label, this.resetButton(`${path}.force`, label), el('span', { class: 'ctl-check' }, button, this.check(`${path}.force`, label)));
   }
 
-  private infoButton(act: () => unknown, state: () => { hot: boolean; text: string }) {
+  private infoButton(act: () => void, state: () => { hot: boolean; text: string }) {
     const button = el('button', { type: 'button', class: 'force-info' }, icon(ICONS.info));
     button.onclick = act;
     this.keepInSync(() => {
@@ -694,7 +702,7 @@ export class Panel {
     switch (c.type) {
       case 'color': return this.color(c.path, c.label);
       case 'range': return this.range(c.path, c.label, c);
-      case 'number': return this.number(c.path, c.label, { step: c.step, unit: c.unit, valid: (v) => (c.min !== undefined ? v >= c.min : v > 0) && (c.max === undefined || v <= c.max) });
+      case 'number': return this.number(c.path, c.label, { step: c.step, unit: c.unit, min: c.min, max: c.max, valid: (v) => c.min !== undefined || v > 0 });
       case 'toggle': return this.toggle(c.path, c.label, c.hint);
       case 'select': return this.select(c.path, c.label, c.options);
       case 'text': return this.text(c.path, c.label, c.placeholder);

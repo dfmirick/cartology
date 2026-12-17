@@ -1,14 +1,4 @@
 @font-face {
-  font-family: 'IM Fell English';
-  src: url('/fonts/ttf/IM-Fell-English-Regular.ttf') format('truetype');
-  font-style: normal;
-}
-@font-face {
-  font-family: 'IM Fell English';
-  src: url('/fonts/ttf/IM-Fell-English-Italic.ttf') format('truetype');
-  font-style: italic;
-}
-@font-face {
   font-family: 'Inter';
   src: url('/fonts/ui/Inter.ttf') format('truetype');
   font-style: normal;
@@ -174,6 +164,9 @@ button {
 }
 .panel-resize.scrollbar-shown::after {
   opacity: 0;
+}
+.panel-resize.scrollbar-shown:focus-visible::after {
+  opacity: 1;
 }
 #panel .panel-resize:focus-visible {
   outline: none;
@@ -389,7 +382,8 @@ body.panel-folding.collapsed #show-tile {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 13px 13px;
+  padding: 0 max(0px, calc(13px - var(--gutter, 0px))) 13px 13px;
+  scrollbar-gutter: stable;
   scrollbar-color: var(--faint) transparent;
   scrollbar-width: thin;
 }
@@ -960,7 +954,7 @@ button.box:focus-visible {
 .type-tool.on:hover {
   background: var(--ink-hover);
 }
-.type-tool:focus-visible {
+#panel .type-tool:focus-visible {
   outline: 1px solid var(--acc);
   outline-offset: -2px;
 }

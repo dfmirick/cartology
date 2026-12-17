@@ -1,13 +1,13 @@
 const WEIGHTS: [RegExp, string][] = [
-  [/\b(extra|ultra) black\b/i, '950'],
+  [/\b(extra|ultra) ?black\b/i, '950'],
   [/\b(black|heavy)\b/i, '900'],
-  [/\b(extra|ultra) bold\b/i, '800'],
+  [/\b(extra|ultra) ?bold\b/i, '800'],
+  [/\b(semi|demi) ?bold\b/i, '600'],
   [/\bbold\b/i, '700'],
-  [/\b(semi|demi)bold\b/i, '600'],
   [/\bmedium\b/i, '500'],
   [/\b(normal|regular)\b/i, '400'],
+  [/\b(extra|ultra) ?light\b/i, '200'],
   [/\blight\b/i, '300'],
-  [/\b(extra|ultra) light\b/i, '200'],
   [/\b(thin|hairline)\b/i, '100'],
 ];
 

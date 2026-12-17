@@ -54,30 +54,40 @@ export function createSearch(map: MLMap, getFrame: () => Rect, stage: HTMLElemen
     const names = hit.display_name.split(',');
     const item = el('li', { tabindex: '0' }, el('b', {}, names[0]), el('span', {}, names.slice(1, 4).join(',')));
     item.onclick = () => go(hit);
-    item.onkeydown = (e) => e.key === 'Enter' && go(hit);
+    item.onkeydown = (e) => {
+      if (e.key === 'Enter') go(hit);
+    };
     return item;
   };
 
+  let latest = 0;
   form.onsubmit = async (event) => {
     event.preventDefault();
     const query = input.value.trim();
     if (!query) return;
+    const ticket = ++latest;
     results.replaceChildren(message('Searching…'));
     results.hidden = false;
     try {
       const response = await fetch(`${NOMINATIM_SEARCH}${encodeURIComponent(query)}`);
+      if (!response.ok) throw new Error();
       const hits: Hit[] = await response.json();
+      if (ticket !== latest) return;
       if (!hits.length) {
-        results.replaceChildren(message('No matches'));
+        results.replaceChildren(message('No matches.'));
         return;
       }
       if (hits.length === 1) return go(hits[0]);
       results.replaceChildren(...hits.map(resultItem));
     } catch {
-      results.replaceChildren(message('Search failed — check your connection'));
+      if (ticket === latest) results.replaceChildren(message('Search failed. Check your connection.'));
     }
   };
-  input.addEventListener('keydown', (e) => e.key === 'Escape' && close());
+  form.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || results.hidden) return;
+    close();
+    input.focus();
+  });
   document.addEventListener('click', (e) => !form.contains(e.target as Node) && close());
   return form;
 }

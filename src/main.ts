@@ -15,7 +15,7 @@ import { drawGrain } from './paper';
 import { Panel, el, numberBox, row, selectBox, setPath, type ChangeKind, type Control, type ForceInfo, type Hint, type Section } from './ui';
 import { drawLimits, fillFraction, limitsBounds, placeOnly, projectLimits } from './limits';
 import { ICONS, MATERIAL, icon, materialIcon } from './icons';
-import { FORMATS, download, maxCanvasDim, renderPoster } from './export';
+import { FORMATS, download, maxCanvasDim, overGpuLimit, renderPoster } from './export';
 import { createSearch } from './search';
 import { posterLayout, drawDecor, currentMonthYear, DEFAULT_ATTRIBUTION, type Rect } from './poster';
 import { createFontPicker } from './fontpicker';
@@ -397,7 +397,11 @@ window.addEventListener('resize', () => setPanelWidth(panelWidth()));
 const OVERLAY_SCROLLBAR_FADE_MS = 1000;
 let panelScrolling = false;
 let panelScrollTimer = 0;
-const syncScrollbarShown = () => panelResize.classList.toggle('scrollbar-shown', panelScrolling || panelScroll.offsetWidth > panelScroll.clientWidth);
+const syncScrollbarShown = () => {
+  const gutter = panelScroll.offsetWidth - panelScroll.clientWidth;
+  panelScroll.style.setProperty('--gutter', `${gutter}px`);
+  panelResize.classList.toggle('scrollbar-shown', panelScrolling || (gutter > 0 && panelScroll.scrollHeight > panelScroll.clientHeight));
+};
 panelScroll.addEventListener('scroll', () => {
   panelScrolling = true;
   clearTimeout(panelScrollTimer);
@@ -407,7 +411,8 @@ panelScroll.addEventListener('scroll', () => {
   }, OVERLAY_SCROLLBAR_FADE_MS);
   syncScrollbarShown();
 }, { passive: true });
-new ResizeObserver(syncScrollbarShown).observe(panelScroll);
+const scrollObserver = new ResizeObserver(syncScrollbarShown);
+for (const box of [panelScroll, ...panelScroll.children]) scrollObserver.observe(box);
 syncScrollbarShown();
 
 const hideBtn = el('button', { type: 'button', class: 'hide-panel', 'aria-label': 'Hide panel', title: 'Hide panel' }, materialIcon(MATERIAL.map, 16));
@@ -463,7 +468,7 @@ const search = createSearch(map, frameRect, stage, (name, at, zoom, limits) => {
 const MODES: [Mode, string, string][] = [
   ['original', 'Original', 'OpenFreeMap’s standard style, without any of the settings below'],
   ['vintage', 'Styled', 'Your style on the full live map'],
-  ['preview', 'Preview', 'Exactly what will be exported. Only the poster, with labels fitted inside the frame'],
+  ['preview', 'Preview', 'Exactly what will be exported. Only the poster, with labels fitted inside the frame.'],
 ];
 const modeButtons = MODES.map(([mode, label, title]) => {
   const b = el('button', { type: 'button', title, 'aria-pressed': 'false' }, label);
@@ -499,7 +504,9 @@ const templateButtons = TEMPLATE_NAMES.map((name) => {
     el('span', { class: 'tpl-swatch', style: `background:linear-gradient(135deg, ${c.paper} 0 55%, ${c.water} 55% 100%);box-shadow:inset 0 0 0 1px ${c.ink}` }),
     el('span', { class: 'tpl-name' }, name),
   );
-  b.onclick = () => settings.template !== name && setSettings(applyTemplate(settings, name));
+  b.onclick = () => {
+    if (settings.template !== name) setSettings(applyTemplate(settings, name));
+  };
   return b;
 });
 templatesEl.append(el('h2', { class: 'panel-group' }, 'Template'), el('div', { class: 'tpl-grid' }, ...templateButtons));
@@ -579,7 +586,7 @@ function setPreset(name: string) {
 function savePreset(name: string) {
   const presets = loadPresets();
   presets[name] = structuredClone(settings);
-  savePresets(presets);
+  if (!savePresets(presets)) return say(`Couldn’t save “${name}”. Browser storage is full or unavailable.`);
   setPreset(name);
   say(`Saved “${name}”`);
 }
@@ -611,7 +618,7 @@ const saveSplit = split('Save', false, 'More save options', () => {
   const names = Object.keys(loadPresets()).sort();
   return [
     { label: 'Save as new preset…', run: saveAs },
-    ...(names.length ? ['sep' as const, ...names.map((n): MenuItem => ({ label: `Load ${n}`, checked: n === presetName, run: () => (setSettings(loadPresets()[n]), setPreset(n)) }))] : []),
+    ...(names.length ? ['sep' as const, ...names.map((n): MenuItem => ({ label: `Load “${n}”`, checked: n === presetName, run: () => (setSettings(loadPresets()[n]), setPreset(n)) }))] : []),
     'sep',
     { label: 'Download JSON', run: () => download(new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' }), 'map-preset.json') },
     'sep',
@@ -624,7 +631,7 @@ function syncSave() {
   saveSplit.main.title = presetExists() ? `Save to “${presetName}”` : 'Save as a new preset';
 }
 syncSave();
-const importBtn = el('button', { type: 'button', class: 'foot-btn', title: 'Import a saved config (JSON)', 'aria-label': 'Import a saved config' }, materialIcon(MATERIAL.upload));
+const importBtn = el('button', { type: 'button', class: 'foot-btn', title: 'Import a preset (JSON)', 'aria-label': 'Import a preset' }, materialIcon(MATERIAL.upload));
 importBtn.onclick = () => importInput.click();
 
 const exportSplit = split('Export', true, 'Export format', () =>
@@ -645,23 +652,24 @@ function updateExportInfo() {
   const over = width > maxDim || height > maxDim;
   exportSplit.main.title = `Export as ${FORMATS[settings.export.format].label}`;
   exportSplit.main.disabled = over || exporting;
-  sizeWarning = over ? `${width} × ${height} px is over this GPU’s ${maxDim} px limit; lower the size or DPI.` : '';
+  sizeWarning = over ? overGpuLimit(width, height, maxDim) : '';
   showStatus();
 }
 exportSplit.main.onclick = async () => {
   exporting = true;
   updateExportInfo();
-  const frame = frameRect();
   const started = performance.now();
   try {
-    const labels = settings.mode === 'original' ? undefined : await fitLabels(map, frame, effectiveSettings());
+    const s = structuredClone(settings);
+    const original = s.mode === 'original';
     const layout = posterNow();
-    const c = map.unproject(centreOf(settings.mode === 'original' ? layout.poster : layout.map));
-    const view = { ...settings.view, center: [c.lng, c.lat] as [number, number] };
-    const blob = await renderPoster({ ...settings, view }, layout, say, labels);
-    const { width, height } = exportPixels(settings);
-    const print = { ...settings.export, ...posterSize(settings) };
-    download(blob, `map-${print.width}x${print.height}${print.unit}-${print.dpi}dpi-${width}x${height}.${FORMATS[print.format].ext}`);
+    const c = map.unproject(centreOf(original ? layout.poster : layout.map));
+    const { width, height } = exportPixels(s);
+    const print = { ...s.export, ...posterSize(s) };
+    const filename = `map-${print.width}x${print.height}${print.unit}-${print.dpi}dpi-${width}x${height}.${FORMATS[print.format].ext}`;
+    const labels = original ? undefined : await fitLabels(map, layout.map, effective(s));
+    const blob = await renderPoster({ ...s, view: { ...s.view, center: [c.lng, c.lat] } }, layout, say, labels);
+    download(blob, filename);
     statusMessage = `Done in ${((performance.now() - started) / 1000).toFixed(1)} s (${(blob.size / 1e6).toFixed(1)} MB)`;
   } catch (err) {
     console.error(err);
@@ -690,7 +698,7 @@ function themeControl(): HTMLElement {
 
 function zoomControl(): HTMLElement {
   const zoomAroundFrame = (zoom: number) => map.easeTo({ zoom, around: map.unproject(centreOf(frameRect())), duration: 0 });
-  const { box, sync } = numberBox({ label: 'Map zoom', step: 0.1, places: 2, read: () => map.getZoom(), write: zoomAroundFrame, valid: (z) => z >= 0 && z <= 22 });
+  const { box, sync } = numberBox({ label: 'Map zoom', step: 0.1, places: 2, min: 0, max: 22, read: () => map.getZoom(), write: zoomAroundFrame });
   map.on('zoom', sync);
   return row('Map zoom', null, box);
 }
@@ -792,7 +800,7 @@ function enforceForceFloors() {
   for (const p of off) {
     forced(settings, p).force = false;
     const floor = forceFloor(settings, p);
-    forcedOff.set(p, `Turned off at zoom ${z.toFixed(1)}, since ${forceLabel(p).toLowerCase()} can only be forced from zoom ${floor} or closer. Click to zoom to ${floor}, then tick it again.`);
+    forcedOff.set(p, `Turned off at zoom ${z.toFixed(1)}, since ${forceLabel(p).toLowerCase()} can only be forced from zoom ${floor} or closer. Click to zoom to ${floor} and turn it back on.`);
   }
   panel.refresh();
   return true;
@@ -807,13 +815,16 @@ const forceInfo = (p: ForcePath): ForceInfo => ({
   off: () => (forced(settings, p).force ? null : (forcedOff.get(p) ?? null)),
   restore: () => {
     forcedOff.delete(p);
-    panel.refresh();
-    map.once('moveend', () => {
+    const turnOn = () => {
       forced(settings, p).force = true;
       panel.refresh();
       apply('style');
-    });
-    map.easeTo({ zoom: forceFloor(settings, p), duration: 600 });
+    };
+    const floor = forceFloor(settings, p);
+    if (map.getZoom() >= floor) return turnOn();
+    panel.refresh();
+    map.once('moveend', turnOn);
+    map.easeTo({ zoom: floor, duration: 600 });
   },
 });
 
@@ -992,10 +1003,10 @@ const sections: Section[] = [
     controls: [
       { type: 'color', path: 'palette.water', label: 'Tint' },
       { type: 'range', path: 'water.fillOpacity', label: 'Tint opacity', min: 0, max: 1, step: 0.01 },
-      { type: 'toggle', path: 'water.inland', label: 'Lakes & rivers too' },
       { type: 'line', path: 'layers.waterway', label: 'Rivers & streams', extras: [{ type: 'toggle', path: 'layers.waterway.intermittent', label: 'Dash seasonal ones' }] },
       { type: 'heading', text: 'Engraved lines' },
       { type: 'toggle', path: 'water.enabled', label: 'Show lines' },
+      { type: 'toggle', path: 'water.inland', label: 'Lakes & rivers too' },
       { type: 'color', path: 'palette.waterLines', label: 'Line colour' },
       { type: 'range', path: 'water.rings', label: 'Lines', min: 0, max: 200, step: 1 },
       { type: 'range', path: 'water.spacing', label: 'Spacing', min: 0.8, max: 15, step: 0.1 },
@@ -1050,7 +1061,7 @@ const sections: Section[] = [
           return (
             `Showing from zoom ${b.force ? floor : Math.max(floor, b.minzoom)}` +
             (!b.force && b.minzoom < floor ? ` (Min zoom ${b.minzoom} is below the lowest supported, ${floor})` : '') +
-            '. Houses only exist in zoom-14 data, and zoom 13 has merged blocks. Each zoom below that merges 4× more tiles, and zoom 10 already needs 256 per tile.'
+            `. Houses only exist in zoom-14 data, and zoom 13 has merged blocks. Each zoom below that merges 4× more tiles, and zoom ${floor} already needs 256 per tile.`
           );
         },
       },
@@ -1072,7 +1083,7 @@ const sections: Section[] = [
       { type: 'line', path: 'layers.rail', label: 'Railways', force: forceInfo('layers.rail'), extras: [{ type: 'toggle', path: 'layers.rail.ties', label: 'Cross-ties' }] },
       { type: 'line', path: 'layers.ferry', label: 'Ferry routes', force: forceInfo('layers.ferry') },
       { type: 'line', path: 'layers.runway', label: 'Runways', extras: [{ type: 'toggle', path: 'layers.runway.taxiways', label: 'Taxiways' }] },
-      { type: 'note', text: 'Residential streets start at zoom 12 in the map data. Service roads (school drives, parking aisles) and paths start at 13. More shows residential streets from zoom 8. All shows every road and path from zoom 10, slower when zoomed out. Then lower each type’s Min zoom and raise its Min width. Or tick Force show on one type to keep just it as you zoom out.' },
+      { type: 'note', text: 'Residential streets start at zoom 12 in the map data. Service roads (school drives) and paths start at 13, driveways and parking aisles at 14. More shows residential streets from zoom 8. All shows every road and path from zoom 10, slower when zoomed out. Then lower each type’s Min zoom and raise its Min width. Or tick Force show on one type to keep just it as you zoom out.' },
     ],
   },
   {
@@ -1098,7 +1109,7 @@ const sections: Section[] = [
         controls: [
           { type: 'toggle', path: 'labels.poiMarker', label: 'Dot marker' },
           ...Object.keys(POI_GROUPS).map((g): Control => ({ type: 'toggle', path: `labels.poiGroups.${g}`, label: g[0].toUpperCase() + g.slice(1) })),
-          { type: 'note', text: 'Place-of-interest names only exist in zoom-14 data. Set Label data to “all” under Placement, or tick Force show on Places of interest, to see them zoomed out.' },
+          { type: 'note', text: 'Place-of-interest names only exist in zoom-14 data. Set Label data to All under Placement, or tick Force show on Places of interest, to see them zoomed out.' },
         ],
       },
       {
@@ -1130,9 +1141,9 @@ const sections: Section[] = [
 const panel = new Panel(
   panelBody,
   () => settings,
-  (path, kind) => {
+  (paths, kind) => {
     apply(kind);
-    if (REFITS_PLACE.test(path)) fitPlace();
+    if (paths.some((p) => REFITS_PLACE.test(p))) fitPlace();
   },
   () => templateDefaults(settings.template),
   effectiveSettings,

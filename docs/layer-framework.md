@@ -12,8 +12,8 @@ How we decide which roads, shaded areas, lines and labels the panel offers. Each
 | R1 | **Data-backed.** Every option filters on a real field (`class`, `subclass`, `brunnel`, `admin_level`, `service`, `intermittent`, `capital`…). | The filter's values appear in the schema or in `npm run inventory`. |
 | R2 | **Total coverage.** Every `class` of every layer we read is either in exactly one option or listed as excluded with a reason. Nothing is drawn twice and nothing drops out silently. | Every class the inventory prints is in a table below. |
 | R3 | **Visually distinct.** We split a group only when the reference (or the engraving convention generally) draws its parts differently: a different weight, ruling, dash or tint. Otherwise it stays one control. | You can point to the difference in `reference.jpg`. |
-| R4 | **One interface per geometry.** Lines use `LineStyle`, polygons use `AreaStyle` and labels use `LabelClass`. Extra toggles (`double`, `ties`, `houses`, `driveways`, `intermittent`) are allowed only to switch a convention on or off. | No custom one-off control shapes. |
-| R5 | **Zoom-honest defaults.** A class's default `minzoom` is no lower than the zoom where the tiles first carry it, unless merged detail (`roadDetail`, `labels.detail`, `houses`) supplies it. | Defaults match the zoom notes in `style/tiles.ts`. |
+| R4 | **One interface per geometry.** Lines use `LineStyle`, polygons use `AreaStyle` and labels use `LabelClass`. Extra toggles (`double`, `ties`, `houses`, `driveways`, `taxiways`, `intermittent`) are allowed only to switch a convention on or off. | No custom one-off control shapes. |
+| R5 | **Zoom-honest defaults.** A class's default `minzoom` is no lower than the zoom where the tiles first carry it, unless merged detail (`roadDetail`, `labels.detail`, `houses`) supplies it. | Defaults match `ROAD_DATA_ZOOM` and `LABEL_DATA_ZOOM` in `style/vintage.ts`. |
 | R6 | **One control, one setting.** Two different groups never share a settings object. One group can be drawn from several sources (parks come from `park` and `landuse=park`). | Each settings key maps to one row below. |
 
 An option that fails R1 can't be built. An option that fails R3 is clutter. A gap under R2 is a bug.
@@ -91,7 +91,7 @@ Real tiles also carry `pier` and `bridge` classes, which the schema page doesn't
 | `village` | `place`: village, hamlet | |
 | `suburb` | `place`: suburb, borough, neighbourhood, quarter | |
 | `island` | `place`: island | |
-| `peak` | `mountain_peak`: peak, volcano, saddle, ridge, cliff | The reference names its hills in mixed-case italic ("Meeting House Hill", "Corey's Hill"). Uses the water font. Never uppercase or curved. |
+| `peak` | `mountain_peak`: peak, volcano, saddle, ridge, cliff | The reference names its hills in mixed-case italic ("Meeting House Hill", "Corey's Hill"). Defaults to the water font, in title case. |
 | `water` | `water_name` | |
 | `street` | `transportation_name`: trunk, primary, secondary, tertiary, minor | |
 | `poi` + `poiGroups` | `poi`, grouped in `POI_GROUPS` | Every class in the groups exists in real tiles. Kindergartens are filed under school. |

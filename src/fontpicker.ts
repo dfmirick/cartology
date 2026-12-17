@@ -42,14 +42,13 @@ export function createFontPicker(opts: {
     try {
       const response = await fetch('/api/google-fonts');
       if (!response.ok) throw new Error();
-      catalog = (await response.json()) as Family[];
-      catalog.sort((a, b) => a.popularity - b.popularity);
+      catalog = ((await response.json()) as Family[]).sort((a, b) => a.popularity - b.popularity);
       say('');
+      return catalog;
     } catch {
       say('Adding fonts needs the dev server (npm run dev) and an internet connection.');
-      catalog = [];
+      return [];
     }
-    return catalog;
   }
 
   function preview(family: string) {
@@ -73,7 +72,7 @@ export function createFontPicker(opts: {
     say(`Adding ${font.family} ${variant.label}…`);
     try {
       const response = await fetch('/api/fonts/add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ family: font.family, variant: variant.id }) });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({ error: response.statusText }));
       if (!response.ok) throw new Error(result.error);
       await opts.onAdded(result.name, result.fonts);
       offerUse(result.name);
@@ -109,8 +108,12 @@ export function createFontPicker(opts: {
     clearTimeout(searchTimer);
     searchTimer = window.setTimeout(render, SEARCH_DELAY);
   };
-  query.onfocus = () => !list.childElementCount && render();
-  query.onkeydown = (e) => e.key === 'Enter' && renderNow();
+  query.onfocus = () => {
+    if (!list.childElementCount) render();
+  };
+  query.onkeydown = (e) => {
+    if (e.key === 'Enter') renderNow();
+  };
   category.onchange = render;
 
   return el(

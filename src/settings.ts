@@ -346,10 +346,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 export function merge<T>(base: T, over: unknown): T {
-  if (!isRecord(base)) return (over === undefined || isRecord(over) ? base : over) as T;
+  if (!isRecord(base)) return (over === undefined || isRecord(over) || (base !== null && over !== null && typeof over !== typeof base) ? base : over) as T;
   const out: Record<string, unknown> = { ...base };
   if (over && typeof over === 'object') {
-    for (const [key, value] of Object.entries(over)) if (key in out) out[key] = merge(out[key], value);
+    for (const [key, value] of Object.entries(over)) if (Object.hasOwn(out, key)) out[key] = merge(out[key], value);
   }
   return out as T;
 }
@@ -751,7 +751,10 @@ export function loadPresets(): Record<string, Settings> {
 export function savePresets(p: Record<string, Settings>) {
   try {
     localStorage.setItem(PRESETS_KEY, JSON.stringify(p));
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function posterSize(s: Settings) {
