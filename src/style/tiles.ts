@@ -2,63 +2,65 @@ import * as maplibregl from 'maplibre-gl';
 import { VectorTile, type VectorTileLayer } from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 
-// OpenMapTiles drops detail from low-zoom tiles (houses below 14, small streets
-// below 12–13, minor place names below 11–14). These custom protocols build a
-// low-zoom tile by merging its higher-zoom descendants, so that detail can be
-// shown when zoomed out. URL: {kind}://{sourceZoom}/{z}/{x}/{y}
-
-export const TILES_URL = 'https://tiles.openfreemap.org/planet';
-
 export type MergedKind = 'buildings' | 'roads' | 'detail';
-export const mergedUrl = (kind: MergedKind, sourceZoom: number) => `${kind}://${sourceZoom}/{z}/{x}/{y}`;
-/** Lowest zoom worth merging for a source zoom: 4 levels down is already 256 tiles per tile. */
-export const minMergedZoom = (sourceZoom: number) => sourceZoom - 4;
-export const NATIVE_BUILDING_ZOOM = 13;
-
-// MapLibre stores tile geometry on an 8192 grid; using all of it keeps small shapes intact.
-const EXTENT = 8192;
-
 type Pt = [number, number];
 type Value = string | number | boolean;
 type Feat = { type: 1 | 2 | 3; parts: Pt[][]; props?: Record<string, Value> };
+type TileLayers = Record<string, Feat[]>;
+type Merger = { layers: string[]; merge: (src: Record<string, VectorTileLayer>, toParent: (pts: Pt[]) => Pt[], out: TileLayers) => void };
 
-let template: Promise<string> | null = null;
+export const TILES_URL = 'https://tiles.openfreemap.org/planet';
+export const MAX_TILE_ZOOM = 14;
+export const NATIVE_BUILDING_ZOOM = 13;
 
-// Merging 4 zooms down is 256 fetches per tile; fired at once, a screenful exhausts the browser
-// (ERR_INSUFFICIENT_RESOURCES) and leaves holes. They queue here; aborted tiles drop out when reached.
-const MAX_FETCHES = 24;
-let active = 0;
-const waiting: (() => void)[] = [];
-async function slot(signal: AbortSignal) {
-  if (active >= MAX_FETCHES) await new Promise<void>((r) => waiting.push(r));
-  active++;
+const MAX_MERGE_DEPTH = 4;
+const MAPLIBRE_EXTENT = 8192;
+const MAX_CONCURRENT_FETCHES = 24;
+const DETAIL_LAYERS = ['place', 'poi', 'water_name', 'mountain_peak'];
+const MOVE_TO = 1;
+const LINE_TO = 2;
+const CLOSE_PATH = 7;
+
+export const mergedUrl = (kind: MergedKind, sourceZoom: number) => `${kind}://${sourceZoom}/{z}/{x}/{y}`;
+export const minMergedZoom = (sourceZoom: number) => sourceZoom - MAX_MERGE_DEPTH;
+
+let tileUrlTemplate: Promise<string> | null = null;
+let activeFetches = 0;
+const queuedFetches: (() => void)[] = [];
+
+async function takeFetchSlot(signal: AbortSignal) {
+  if (activeFetches >= MAX_CONCURRENT_FETCHES) await new Promise<void>((r) => queuedFetches.push(r));
+  activeFetches++;
   if (signal.aborted) {
-    release();
+    releaseFetchSlot();
     throw signal.reason;
   }
 }
-function release() {
-  active--;
-  waiting.shift()?.();
+
+function releaseFetchSlot() {
+  activeFetches--;
+  queuedFetches.shift()?.();
 }
 
 async function fetchTile(z: number, x: number, y: number, signal: AbortSignal): Promise<VectorTile | null> {
-  // A failed lookup isn't cached, so the next tile retries it.
-  template ??= fetch(TILES_URL).then((r) => r.json()).then((j) => j.tiles[0] as string, (e) => ((template = null), Promise.reject(e)));
-  const url = (await template).replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
-  await slot(signal);
+  tileUrlTemplate ??= fetch(TILES_URL).then((r) => r.json()).then((j) => j.tiles[0] as string, (e) => ((tileUrlTemplate = null), Promise.reject(e)));
+  const url = (await tileUrlTemplate).replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
+  await takeFetchSlot(signal);
   try {
     const res = await fetch(url, { signal });
     return res.ok ? new VectorTile(new Pbf(await res.arrayBuffer())) : null;
   } finally {
-    release();
+    releaseFetchSlot();
   }
 }
+
+const samePoint = (a: Pt, b: Pt) => a[0] === b[0] && a[1] === b[1];
+
+const scaled = (points: { x: number; y: number }[], scale: number) => points.map((p): Pt => [p.x * scale, p.y * scale]);
 
 const pick = (props: Record<string, Value>, keys: string[]) =>
   Object.fromEntries(keys.filter((k) => props[k] !== undefined).map((k) => [k, props[k]]));
 
-// Sutherland–Hodgman clip of a ring to [0, size]²; children carry a buffer that would otherwise overlap.
 function clipRing(ring: Pt[], size: number): Pt[] {
   let pts = ring;
   for (const [axis, v, upper] of [[0, 0, false], [0, size, true], [1, 0, false], [1, size, true]] as const) {
@@ -77,8 +79,7 @@ function clipRing(ring: Pt[], size: number): Pt[] {
   return pts;
 }
 
-// Splits a clipped ring into open paths without the clip edges, so outlines don't show tile seams.
-function outlinePaths(ring: Pt[], size: number): Pt[][] {
+function withoutTileEdges(ring: Pt[], size: number): Pt[][] {
   const onEdge = (a: Pt, b: Pt) => (a[0] === b[0] && (a[0] <= 0 || a[0] >= size)) || (a[1] === b[1] && (a[1] <= 0 || a[1] >= size));
   const n = ring.length;
   let start = 0;
@@ -99,7 +100,6 @@ function outlinePaths(ring: Pt[], size: number): Pt[][] {
   return paths;
 }
 
-// Liang–Barsky clip of a polyline to [0, size]², split where it leaves and re-enters.
 function clipLine(line: Pt[], size: number): Pt[][] {
   const parts: Pt[][] = [];
   let cur: Pt[] = [];
@@ -119,7 +119,7 @@ function clipLine(line: Pt[], size: number): Pt[][] {
     }
     const s: Pt = [a[0] + t0 * dx, a[1] + t0 * dy], e: Pt = [a[0] + t1 * dx, a[1] + t1 * dy];
     const last = cur[cur.length - 1];
-    if (!last || last[0] !== s[0] || last[1] !== s[1]) {
+    if (!last || !samePoint(last, s)) {
       if (cur.length > 1) parts.push(cur);
       cur = [s];
     }
@@ -139,26 +139,27 @@ function ringArea(r: Pt[]) {
   return a / 2;
 }
 
-/** Feature extractors per kind: given a child layer and a child→parent transform, emit features per layer name. */
-const MERGERS: Record<MergedKind, { layers: string[]; merge: (src: Record<string, VectorTileLayer>, toParent: (pts: Pt[]) => Pt[], out: Record<string, Feat[]>) => void }> = {
+const outsideTile = (p: { x: number; y: number }, extent: number) => p.x < 0 || p.y < 0 || p.x >= extent || p.y >= extent;
+
+const MERGERS: Record<MergedKind, Merger> = {
   buildings: {
     layers: ['building', 'building_outline'],
     merge(src, toParent, out) {
       const layer = src.building;
       if (!layer) return;
-      const scale = EXTENT / layer.extent;
+      const scale = MAPLIBRE_EXTENT / layer.extent;
       for (let i = 0; i < layer.length; i++) {
         const rings: Pt[][] = [];
         const paths: Pt[][] = [];
         for (const ring of layer.feature(i).loadGeometry()) {
-          const pts: Pt[] = ring.map((p) => [p.x * scale, p.y * scale]);
-          if (pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
-          const clipped = clipRing(pts, EXTENT);
+          const pts = scaled(ring, scale);
+          if (pts.length > 1 && samePoint(pts[0], pts[pts.length - 1])) pts.pop();
+          const clipped = clipRing(pts, MAPLIBRE_EXTENT);
           if (clipped.length < 3) continue;
           const r = toParent(clipped);
-          if (r.length > 2 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1]) r.pop();
+          if (r.length > 2 && samePoint(r[0], r[r.length - 1])) r.pop();
           if (r.length >= 3 && Math.abs(ringArea(r)) >= 0.5) rings.push(r);
-          for (const path of outlinePaths(clipped, EXTENT)) {
+          for (const path of withoutTileEdges(clipped, MAPLIBRE_EXTENT)) {
             const pp = toParent(path);
             if (pp.length > 1) paths.push(pp);
           }
@@ -173,13 +174,13 @@ const MERGERS: Record<MergedKind, { layers: string[]; merge: (src: Record<string
     merge(src, toParent, out) {
       const layer = src.transportation;
       if (!layer) return;
-      const scale = EXTENT / layer.extent;
+      const scale = MAPLIBRE_EXTENT / layer.extent;
       for (let i = 0; i < layer.length; i++) {
         const f = layer.feature(i);
         if (f.type !== 2) continue;
         const parts = f
           .loadGeometry()
-          .flatMap((line) => clipLine(line.map((p) => [p.x * scale, p.y * scale] as Pt), EXTENT))
+          .flatMap((line) => clipLine(scaled(line, scale), MAPLIBRE_EXTENT))
           .map(toParent)
           .filter((p) => p.length > 1);
         if (parts.length) out.transportation.push({ type: 2, parts, props: pick(f.properties, ['class', 'subclass', 'brunnel', 'service', 'ramp']) });
@@ -187,22 +188,19 @@ const MERGERS: Record<MergedKind, { layers: string[]; merge: (src: Record<string
     },
   },
   detail: {
-    // Names for Label data and for force-shown label classes (style/vintage.ts).
-    layers: ['place', 'poi', 'water_name', 'mountain_peak'],
+    layers: DETAIL_LAYERS,
     merge(src, toParent, out) {
-      for (const name of ['place', 'poi', 'water_name', 'mountain_peak']) {
+      for (const name of DETAIL_LAYERS) {
         const layer = src[name];
         if (!layer) continue;
-        const scale = EXTENT / layer.extent;
+        const scale = MAPLIBRE_EXTENT / layer.extent;
         for (let i = 0; i < layer.length; i++) {
           const f = layer.feature(i);
           const geom = f.loadGeometry();
           const p = geom[0]?.[0];
-          // A feature in a child's buffer also appears in its neighbour; keep only its own. A big lake's
-          // name line is kept whole from the child it starts in, so it isn't named once per piece.
-          if ((f.type !== 1 && f.type !== 2) || !p || p.x < 0 || p.y < 0 || p.x >= layer.extent || p.y >= layer.extent) continue;
-          const parts = f.type === 1 ? [toParent([[p.x * scale, p.y * scale]])] : geom.map((line) => toParent(line.map((q) => [q.x * scale, q.y * scale] as Pt))).filter((l) => l.length > 1);
-          if (parts.length) out[name].push({ type: f.type as 1 | 2, parts, props: pick(f.properties, ['name', 'name:en', 'name:latin', 'class', 'subclass', 'rank', 'capital', 'ele']) });
+          if ((f.type !== 1 && f.type !== 2) || !p || outsideTile(p, layer.extent)) continue;
+          const parts = f.type === 1 ? [toParent(scaled([p], scale))] : geom.map((line) => toParent(scaled(line, scale))).filter((l) => l.length > 1);
+          if (parts.length) out[name].push({ type: f.type, parts, props: pick(f.properties, ['name', 'name:en', 'name:latin', 'class', 'subclass', 'rank', 'capital', 'ele']) });
         }
       }
     },
@@ -210,51 +208,52 @@ const MERGERS: Record<MergedKind, { layers: string[]; merge: (src: Record<string
 };
 
 const zigzag = (n: number) => (n << 1) ^ (n >> 31);
+const command = (id: number, count: number) => id | (count << 3);
 
-function encode(layers: Record<string, Feat[]>): ArrayBuffer {
+function encode(layers: TileLayers): ArrayBuffer {
   const pbf = new Pbf();
   for (const [name, feats] of Object.entries(layers)) {
     const keys: string[] = [], values: Value[] = [];
-    const keyIdx = new Map<string, number>(), valIdx = new Map<string, number>();
-    pbf.writeMessage(3, (_: unknown, lp: Pbf) => {
-      lp.writeVarintField(15, 2);
-      lp.writeStringField(1, name);
+    const keyIndex = new Map<string, number>(), valueIndex = new Map<string, number>();
+    pbf.writeMessage(3, (_: unknown, layerPbf: Pbf) => {
+      layerPbf.writeVarintField(15, 2);
+      layerPbf.writeStringField(1, name);
       for (const f of feats) {
         const tags: number[] = [];
         for (const [k, v] of Object.entries(f.props ?? {})) {
-          if (!keyIdx.has(k)) keyIdx.set(k, keys.push(k) - 1);
+          if (!keyIndex.has(k)) keyIndex.set(k, keys.push(k) - 1);
           const vk = `${typeof v}:${v}`;
-          if (!valIdx.has(vk)) valIdx.set(vk, values.push(v) - 1);
-          tags.push(keyIdx.get(k)!, valIdx.get(vk)!);
+          if (!valueIndex.has(vk)) valueIndex.set(vk, values.push(v) - 1);
+          tags.push(keyIndex.get(k)!, valueIndex.get(vk)!);
         }
         const geom: number[] = [];
         let cx = 0, cy = 0;
         for (const part of f.parts) {
-          geom.push(1 | (1 << 3), zigzag(part[0][0] - cx), zigzag(part[0][1] - cy));
+          geom.push(command(MOVE_TO, 1), zigzag(part[0][0] - cx), zigzag(part[0][1] - cy));
           [cx, cy] = part[0];
-          if (part.length > 1) geom.push(2 | ((part.length - 1) << 3));
+          if (part.length > 1) geom.push(command(LINE_TO, part.length - 1));
           for (const [x, y] of part.slice(1)) {
             geom.push(zigzag(x - cx), zigzag(y - cy));
             [cx, cy] = [x, y];
           }
-          if (f.type === 3) geom.push(7 | (1 << 3));
+          if (f.type === 3) geom.push(command(CLOSE_PATH, 1));
         }
-        lp.writeMessage(2, (_: unknown, fp: Pbf) => {
-          if (tags.length) fp.writePackedVarint(2, tags);
-          fp.writeVarintField(3, f.type);
-          fp.writePackedVarint(4, geom);
+        layerPbf.writeMessage(2, (_: unknown, featurePbf: Pbf) => {
+          if (tags.length) featurePbf.writePackedVarint(2, tags);
+          featurePbf.writeVarintField(3, f.type);
+          featurePbf.writePackedVarint(4, geom);
         }, null);
       }
-      for (const k of keys) lp.writeStringField(3, k);
+      for (const k of keys) layerPbf.writeStringField(3, k);
       for (const v of values) {
-        lp.writeMessage(4, (_: unknown, vp: Pbf) => {
-          if (typeof v === 'string') vp.writeStringField(1, v);
-          else if (typeof v === 'boolean') vp.writeBooleanField(7, v);
-          else if (Number.isInteger(v)) vp.writeSVarintField(6, v);
-          else vp.writeDoubleField(3, v);
+        layerPbf.writeMessage(4, (_: unknown, valuePbf: Pbf) => {
+          if (typeof v === 'string') valuePbf.writeStringField(1, v);
+          else if (typeof v === 'boolean') valuePbf.writeBooleanField(7, v);
+          else if (Number.isInteger(v)) valuePbf.writeSVarintField(6, v);
+          else valuePbf.writeDoubleField(3, v);
         }, null);
       }
-      lp.writeVarintField(5, EXTENT);
+      layerPbf.writeVarintField(5, MAPLIBRE_EXTENT);
     }, null);
   }
   const bytes = pbf.finish();
@@ -263,9 +262,9 @@ function encode(layers: Record<string, Feat[]>): ArrayBuffer {
 
 async function synthesise(kind: MergedKind, sourceZoom: number, z: number, x: number, y: number, signal: AbortSignal) {
   const { layers, merge } = MERGERS[kind];
-  const srcZ = Math.max(sourceZoom, Math.min(z, 14));
+  const srcZ = Math.max(sourceZoom, Math.min(z, MAX_TILE_ZOOM));
   const n = 1 << (srcZ - z);
-  const out: Record<string, Feat[]> = Object.fromEntries(layers.map((l) => [l, []]));
+  const out: TileLayers = Object.fromEntries(layers.map((l) => [l, []]));
   await Promise.all(
     Array.from({ length: n * n }, async (_, i) => {
       const cx = i % n, cy = Math.floor(i / n);
@@ -274,9 +273,9 @@ async function synthesise(kind: MergedKind, sourceZoom: number, z: number, x: nu
       const toParent = (pts: Pt[]) => {
         const res: Pt[] = [];
         for (const [px, py] of pts) {
-          const q: Pt = [Math.round((px + cx * EXTENT) / n), Math.round((py + cy * EXTENT) / n)];
+          const q: Pt = [Math.round((px + cx * MAPLIBRE_EXTENT) / n), Math.round((py + cy * MAPLIBRE_EXTENT) / n)];
           const last = res[res.length - 1];
-          if (!last || last[0] !== q[0] || last[1] !== q[1]) res.push(q);
+          if (!last || !samePoint(last, q)) res.push(q);
         }
         return res;
       };
@@ -292,7 +291,7 @@ export function registerTileProtocols() {
   registered = true;
   for (const kind of Object.keys(MERGERS) as MergedKind[]) {
     maplibregl.addProtocol(kind, async (params, abort) => {
-      const [src, z, x, y] = params.url.slice(kind.length + 3).split('/').map(Number);
+      const [src, z, x, y] = params.url.slice(`${kind}://`.length).split('/').map(Number);
       return { data: await synthesise(kind, src, z, x, y, abort.signal) };
     });
   }

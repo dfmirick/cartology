@@ -1,64 +1,62 @@
-import type { StyleSpecification, LayerSpecification, ExpressionSpecification, FilterSpecification } from 'maplibre-gl';
+import type { ExpressionSpecification, FilterSpecification, LayerSpecification, StyleSpecification, SymbolLayerSpecification } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
-import { POI_GROUPS, type Settings, type LabelClass, type LineStyle, type AreaStyle, type Dash, type PoiGroup } from '../settings';
+import { POI_GROUPS, type AreaStyle, type Dash, type Detail, type LabelClass, type LineStyle, type PoiGroup, type Settings } from '../settings';
 import { rgb } from '../colors';
-import { labelLook, transformFor, SMALL_CAPS, type LabelKey } from '../labels/style';
+import { labelLook, transformFor, SMALL_CAPS, type LabelKey, type LabelLook } from '../labels/style';
 import { patternId } from './patterns';
-import { mergedUrl, minMergedZoom, NATIVE_BUILDING_ZOOM, TILES_URL } from './tiles';
+import { mergedUrl, minMergedZoom, MAX_TILE_ZOOM, NATIVE_BUILDING_ZOOM, TILES_URL, type MergedKind } from './tiles';
 import type { Corners } from '../waterlines/render';
 
-export const ORIGINAL_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
-export const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
-
-/** Point labels that are redrawn from computed copies (fitted to the frame, curved, halos under text). */
-export const POINT_LABEL_LAYERS = ['label-capital', 'label-city', 'label-town', 'label-water', 'label-village', 'label-island', 'label-suburb', 'label-peak', 'label-poi'];
-/** Gap (ems) between a POI's dot and its label. */
-export const POI_TEXT_GAP = 0.6;
-
 export interface StyleExtras {
-  /** ghost: MapLibre places the originals invisibly and `data` copies are drawn; fitted: only the copies (export). */
   labels: { mode: 'ghost' | 'fitted'; data: FeatureCollection };
-  /** Water-lines raster with its corners (TL, TR, BR, BL). */
   water?: { url: string; coordinates: Corners };
 }
 
-const NAME: ExpressionSpecification = ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']];
-const SIZE_STOPS: [number, number][] = [[6, 0.55], [12, 1], [17, 1.5]];
+const ROAD_DATA_ZOOM = { motorway: 9, major: 9, tertiary: 11, minor: 12, service: 13, path: 14, rail: 11, ferry: 11 };
+const LABEL_DATA_ZOOM = { city: 10, town: 10, village: 12, suburb: 14, island: 12, peak: 13, water: 14, poi: 14 };
 
-/** JS twin of the label text-size ramp, for measuring labels. */
-export function textSizeAt(size: number, zoom: number) {
-  const z = Math.max(SIZE_STOPS[0][0], Math.min(SIZE_STOPS[SIZE_STOPS.length - 1][0], zoom));
-  const i = Math.max(1, SIZE_STOPS.findIndex(([sz]) => sz >= z));
-  const [[z0, f0], [z1, f1]] = [SIZE_STOPS[i - 1], SIZE_STOPS[i]];
-  return size * (f0 + ((f1 - f0) * (z - z0)) / (z1 - z0));
+type RoadForceKey = keyof typeof ROAD_DATA_ZOOM;
+type LabelForceKey = keyof typeof LABEL_DATA_ZOOM;
+export type ForcePath = `layers.${RoadForceKey}` | `labels.${LabelForceKey}`;
+
+type LayerSource = { source: string; minzoom: number };
+type LineLook = Pick<LineStyle, 'show' | 'color' | 'opacity' | 'dash' | 'minzoom'>;
+type SymbolLayout = NonNullable<SymbolLayerSpecification['layout']>;
+type SymbolPaint = NonNullable<SymbolLayerSpecification['paint']>;
+type LabelLayer = SymbolLayerSpecification & { layout: SymbolLayout; paint: SymbolPaint };
+interface Draft {
+  s: Settings;
+  sources: StyleSpecification['sources'];
+  layers: LayerSpecification[];
 }
 
-// Exponential zoom ramp for line widths; minWidth floors every stop so thin roads stay visible.
-const widths = (stops: [number, number][], mult: number, minWidth = 0) =>
-  ['interpolate', ['exponential', 1.5], ['zoom'], ...stops.flatMap(([z, w]) => [z, Math.max(minWidth, w * mult)])] as ExpressionSpecification;
+export const ORIGINAL_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+export const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
+export const POINT_LABEL_LAYERS = ['label-capital', 'label-city', 'label-town', 'label-water', 'label-village', 'label-island', 'label-suburb', 'label-peak', 'label-poi'];
+export const POI_TEXT_GAP = 0.6;
+export const RUN_COUNT = 12;
+export const FORCE_PATHS = [
+  ...Object.keys(ROAD_DATA_ZOOM).map((k) => `layers.${k}`),
+  ...Object.keys(LABEL_DATA_ZOOM).map((k) => `labels.${k}`),
+] as ForcePath[];
 
-const vis = (show: boolean): 'visible' | 'none' => (show ? 'visible' : 'none');
-const cls = (...classes: string[]): ExpressionSpecification => ['in', ['get', 'class'], ['literal', classes]];
+const ROAD_DETAIL_ZOOM: Record<Detail, number> = { standard: 0, more: 12, all: 14 };
+const LABEL_DETAIL_ZOOM: Record<Detail, number> = { standard: 0, more: 11, all: 14 };
+const UNMERGED_LABELS: LabelKey[] = ['water', 'peak'];
+const TEXT_MAX_WIDTH: Partial<Record<LabelKey, number>> = { poi: 8, peak: 8, water: 8 };
+const WATER_SIZE: [string[], number][] = [[['ocean', 'sea'], 1.4], [['bay', 'strait'], 1.15]];
+const TEXT_SIZE_STOPS: [number, number][] = [[6, 0.55], [12, 1], [17, 1.5]];
+const DASH_ARRAYS: Partial<Record<Dash, number[]>> = { dashed: [4, 3], dotted: [0.1, 2.2], 'dash-dot': [4, 2, 0.1, 2] };
+
+const NAME: ExpressionSpecification = ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']];
 const notTunnel: ExpressionSpecification = ['!=', ['get', 'brunnel'], 'tunnel'];
 const isBridge: ExpressionSpecification = ['==', ['get', 'brunnel'], 'bridge'];
 const isPolygon: ExpressionSpecification = ['==', ['geometry-type'], 'Polygon'];
+const isLine: ExpressionSpecification = ['==', ['geometry-type'], 'LineString'];
 const isLetter: ExpressionSpecification = ['has', '_char'];
-
-// Fitted straight labels carry their text as runs _r0, _r1, … that alternate full size and small caps (labels/style.ts capRuns).
-export const RUN_COUNT = 12;
-const RUNS_FIELD = ['format', ...Array.from({ length: RUN_COUNT }, (_, i) => [['coalesce', ['get', `_r${i}`], ''], i % 2 ? { 'font-scale': SMALL_CAPS } : {}]).flat()];
-
-// A per-letter label's size times its letter's _scale (small caps), inside the zoom ramp where there is one.
-const SCALE: ExpressionSpecification = ['coalesce', ['get', '_scale'], 1];
-const timesScale = (size: any): any =>
-  Array.isArray(size) && size[0] === 'interpolate' ? [...size.slice(0, 3), ...size.slice(3).map((v: unknown, i: number) => (i % 2 ? ['*', v, SCALE] : v))] : ['*', size, SCALE];
-
-// Dash arrays are in multiples of line width.
-const DASH_ARRAYS: Record<Dash, number[] | undefined> = { solid: undefined, dashed: [4, 3], dotted: [0.1, 2.2], 'dash-dot': [4, 2, 0.1, 2] };
-const dashPaint = (dash: Dash) => (DASH_ARRAYS[dash] ? { 'line-dasharray': DASH_ARRAYS[dash] } : {});
-
-// Curved labels arrive as one point per letter (labels/fit.ts) with the glyph, rotation and spacing applied.
-const LETTER_LAYOUT = {
+const LETTER_SCALE: ExpressionSpecification = ['coalesce', ['get', '_scale'], 1];
+const RUNS_FIELD = ['format', ...Array.from({ length: RUN_COUNT }, (_, i) => [['coalesce', ['get', `_r${i}`], ''], i % 2 ? { 'font-scale': SMALL_CAPS } : {}]).flat()] as ExpressionSpecification;
+const LETTER_LAYOUT: SymbolLayout = {
   'text-field': ['get', '_char'],
   'text-rotate': ['get', '_rot'],
   'text-rotation-alignment': 'map',
@@ -67,363 +65,368 @@ const LETTER_LAYOUT = {
   'text-anchor': 'center',
 };
 
-// Road layers and label classes that Force show can keep drawn when zoomed out, each with the zoom from which
-// its data is complete, measured over Boston: lower zooms leave it out or thin it. Capitals are in every zoom;
-// street names are lines that merging would cut into pieces too short to carry a name.
-const ROAD_DATA_ZOOM = { motorway: 9, major: 9, tertiary: 11, minor: 12, service: 13, path: 14, rail: 11, ferry: 11 };
-const LABEL_DATA_ZOOM = { city: 10, town: 10, village: 12, suburb: 14, island: 12, peak: 13, water: 14, poi: 14 };
-export type RoadForceKey = keyof typeof ROAD_DATA_ZOOM;
-export type LabelForceKey = keyof typeof LABEL_DATA_ZOOM;
-/** A forceable setting's path, e.g. layers.minor or labels.village. */
-export type ForcePath = `layers.${RoadForceKey}` | `labels.${LabelForceKey}`;
-export const FORCE_PATHS = [
-  ...Object.keys(ROAD_DATA_ZOOM).map((k) => `layers.${k}`),
-  ...Object.keys(LABEL_DATA_ZOOM).map((k) => `labels.${k}`),
-] as ForcePath[];
+export function textSizeAt(size: number, zoom: number) {
+  const z = Math.max(TEXT_SIZE_STOPS[0][0], Math.min(TEXT_SIZE_STOPS[TEXT_SIZE_STOPS.length - 1][0], zoom));
+  const i = Math.max(1, TEXT_SIZE_STOPS.findIndex(([stop]) => stop >= z));
+  const [z0, f0] = TEXT_SIZE_STOPS[i - 1];
+  const [z1, f1] = TEXT_SIZE_STOPS[i];
+  return size * (f0 + ((f1 - f0) * (z - z0)) / (z1 - z0));
+}
 
-/** The road style or label class at a force path. */
+export const textMaxWidth = (k: LabelKey) => TEXT_MAX_WIDTH[k] ?? 10;
+
+export const waterSizeFactor = (waterClass: string) => WATER_SIZE.find(([classes]) => classes.includes(waterClass))?.[1] ?? 1;
+
+export const labelKeyOf = (layerId: string) => layerId.replace('label-', '') as LabelKey;
+
 export function forced(s: Settings, p: ForcePath): LineStyle | LabelClass {
   const [group, k] = p.split('.');
   return group === 'labels' ? s.labels[k as LabelForceKey] : s.layers[k as RoadForceKey];
 }
-/** Tiles a forced type is merged from; driveways and parking aisles only exist at 14. */
+
 export function forceDataZoom(s: Settings, p: ForcePath) {
   const [group, k] = p.split('.');
   if (group === 'labels') return LABEL_DATA_ZOOM[k as LabelForceKey];
-  return k === 'service' && s.layers.service.driveways ? 14 : ROAD_DATA_ZOOM[k as RoadForceKey];
+  return k === 'service' && s.layers.service.driveways ? MAX_TILE_ZOOM : ROAD_DATA_ZOOM[k as RoadForceKey];
 }
-/** Lowest map zoom a forced type is drawn at; further out it would merge too many tiles. */
+
 export const forceFloor = (s: Settings, p: ForcePath) => minMergedZoom(forceDataZoom(s, p));
 
-export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification {
-  const { palette: p, layers: L, labels: lb } = s;
-  const layers: LayerSpecification[] = [];
-  const sources: StyleSpecification['sources'] = {
-    omt: { type: 'vector', url: TILES_URL },
-    limits: { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'MultiPolygon', coordinates: s.target.limits } } },
-  };
-  const merged = (kind: 'buildings' | 'roads' | 'detail', zoom: number) => {
-    const id = `${kind}-${zoom}`;
-    sources[id] = { type: 'vector', tiles: [mergedUrl(kind, zoom)], minzoom: 0, maxzoom: 14 };
-    return id;
-  };
+const visibleIf = (show: boolean): 'visible' | 'none' => (show ? 'visible' : 'none');
 
-  // Polygon class: optional opaque paper base (hides tints under buildings), tint, pattern, border.
-  const area = (id: string, sourceLayer: string, filter: FilterSpecification, a: AreaStyle, src = { source: 'omt', minzoom: a.minzoom }, outlineLayer = sourceLayer, opaque = false) => {
-    const base = { ...src, ...(sourceLayer && { 'source-layer': sourceLayer }), filter };
-    if (opaque) layers.push({ ...base, id: `${id}-base`, type: 'fill', layout: { visibility: vis(a.show) }, paint: { 'fill-color': p.paper } } as LayerSpecification);
-    layers.push({ ...base, id, type: 'fill', layout: { visibility: vis(a.show && a.fillOpacity > 0) }, paint: { 'fill-color': a.fill, 'fill-opacity': a.fillOpacity } } as LayerSpecification);
-    if (a.pattern !== 'none') {
-      const pattern = patternId(a.pattern, a.patternColor, a.patternSpacing, a.patternWidth);
-      layers.push({ ...base, id: `${id}-pattern`, type: 'fill', layout: { visibility: vis(a.show) }, paint: { 'fill-pattern': pattern, 'fill-opacity': a.patternOpacity } } as LayerSpecification);
-    }
-    layers.push({
-      ...base,
-      ...(outlineLayer && { 'source-layer': outlineLayer }),
-      id: `${id}-outline`,
-      type: 'line',
-      layout: { visibility: vis(a.show && a.outline), 'line-join': 'round', 'line-cap': a.outlineDash === 'dotted' ? 'round' : 'butt' },
-      paint: { 'line-color': a.outlineColor, 'line-opacity': a.outlineOpacity, 'line-width': a.outlineWidth, ...dashPaint(a.outlineDash) },
-    } as LayerSpecification);
-  };
+const cls = (...classes: string[]): ExpressionSpecification => ['in', ['get', 'class'], ['literal', classes]];
 
-  const line = (id: string, sourceLayer: string, filter: FilterSpecification, l: LineStyle, width: ExpressionSpecification, src = { source: 'omt', minzoom: l.minzoom }) =>
-    layers.push({
-      id,
-      type: 'line',
-      ...src,
-      'source-layer': sourceLayer,
-      filter,
-      layout: { visibility: vis(l.show), 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': l.color, 'line-opacity': l.opacity, 'line-width': width, ...dashPaint(l.dash) },
-    } as LayerSpecification);
+const match = (input: ExpressionSpecification, cases: unknown[], fallback: unknown) => ['match', input, ...cases, fallback] as unknown as ExpressionSpecification;
 
-  // --- areas (classes per docs/layer-framework.md) ---
-  area('wood', 'landcover', cls('wood'), L.wood);
-  area('grass', 'landcover', cls('grass', 'farmland'), L.grass);
-  area('wetland', 'landcover', cls('wetland'), L.wetland);
-  area('bare', 'landcover', cls('sand', 'rock', 'ice'), L.bare);
-  area('landuse', 'landuse', cls('residential', 'suburb', 'neighbourhood', 'quarter'), L.landuse);
-  area('industrial', 'landuse', cls('commercial', 'industrial', 'retail', 'railway', 'garages', 'quarry', 'dam', 'bus_station', 'military'), L.industrial);
-  // Parks come from the park layer (protected areas) and from landuse=park.
-  area('park', 'park', ['all'], L.park);
-  area('park-landuse', 'landuse', cls('park'), L.park);
-  area('cemetery', 'landuse', cls('cemetery'), L.cemetery);
-  area('institution', 'landuse', cls('school', 'university', 'college', 'kindergarten', 'hospital', 'library'), L.institution);
-  area('recreation', 'landuse', cls('pitch', 'playground', 'track', 'stadium', 'recreation_ground', 'theme_park', 'zoo'), L.recreation);
-  area('airport', 'aeroway', ['all', isPolygon, cls('aerodrome', 'apron', 'runway', 'taxiway', 'helipad')], L.airport);
-  // The searched place's own boundary, tinted like the reference's corporate limits.
-  area('limits', '', ['all'], L.limits, { source: 'limits', minzoom: L.limits.minzoom });
+const widths = (stops: [number, number][], mult: number, minWidth = 0) =>
+  ['interpolate', ['exponential', 1.5], ['zoom'], ...stops.flatMap(([z, w]) => [z, Math.max(minWidth, w * mult)])] as ExpressionSpecification;
 
-  // Water (paper, tint and engraved lines) is a worker-computed raster above the tints, so nothing tints it.
-  if (extras.water) {
-    sources.waterlines = { type: 'image', ...extras.water };
-    layers.push({ id: 'waterlines', type: 'raster', source: 'waterlines', paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } });
+const dashPaint = (dash: Dash) => (DASH_ARRAYS[dash] ? { 'line-dasharray': DASH_ARRAYS[dash] } : {});
+
+const timesLetterScale = (size: ExpressionSpecification) =>
+  (size[0] === 'interpolate' ? [...size.slice(0, 3), ...size.slice(3).map((v, i) => (i % 2 ? ['*', v, LETTER_SCALE] : v))] : ['*', size, LETTER_SCALE]) as ExpressionSpecification;
+
+function haloColor({ color, opacity }: LabelLook['halo']) {
+  const [r, g, b] = rgb(color);
+  return `rgba(${r}, ${g}, ${b}, ${opacity})`;
+}
+
+function mergedSource({ sources }: Draft, kind: MergedKind, zoom: number) {
+  const id = `${kind}-${zoom}`;
+  sources[id] = { type: 'vector', tiles: [mergedUrl(kind, zoom)], minzoom: 0, maxzoom: MAX_TILE_ZOOM };
+  return id;
+}
+
+function addArea(
+  { s, layers }: Draft,
+  id: string,
+  sourceLayer: string,
+  filter: FilterSpecification,
+  a: AreaStyle,
+  { src = { source: 'omt', minzoom: a.minzoom }, outlineLayer = sourceLayer, opaque = false }: { src?: LayerSource; outlineLayer?: string; opaque?: boolean } = {},
+) {
+  const base = { ...src, ...(sourceLayer && { 'source-layer': sourceLayer }), filter };
+  if (opaque) layers.push({ ...base, id: `${id}-base`, type: 'fill', layout: { visibility: visibleIf(a.show) }, paint: { 'fill-color': s.palette.paper } });
+  layers.push({ ...base, id, type: 'fill', layout: { visibility: visibleIf(a.show && a.fillOpacity > 0) }, paint: { 'fill-color': a.fill, 'fill-opacity': a.fillOpacity } });
+  if (a.pattern !== 'none') {
+    const pattern = patternId(a.pattern, a.patternColor, a.patternSpacing, a.patternWidth);
+    layers.push({ ...base, id: `${id}-pattern`, type: 'fill', layout: { visibility: visibleIf(a.show) }, paint: { 'fill-pattern': pattern, 'fill-opacity': a.patternOpacity } });
   }
+  layers.push({
+    ...base,
+    ...(outlineLayer && { 'source-layer': outlineLayer }),
+    id: `${id}-outline`,
+    type: 'line',
+    layout: { visibility: visibleIf(a.show && a.outline), 'line-join': 'round', 'line-cap': a.outlineDash === 'dotted' ? 'round' : 'butt' },
+    paint: { 'line-color': a.outlineColor, 'line-opacity': a.outlineOpacity, 'line-width': a.outlineWidth, ...dashPaint(a.outlineDash) },
+  });
+}
 
-  // Piers, wharves and bridge decks sit on the water, on a paper base that hides the water lines.
-  const pr = L.pier;
-  area('pier', 'transportation', ['all', isPolygon, cls('pier', 'bridge')], pr, undefined, undefined, true);
-  line('pier-line', 'transportation', ['all', ['==', ['geometry-type'], 'LineString'], cls('pier')], { ...pr, color: pr.outline ? pr.outlineColor : pr.fill, opacity: 1, width: 1, dash: 'solid', minWidth: 0, force: false }, widths([[13, 0.5], [16, 2], [18, 5]], 1));
+function addLine({ layers }: Draft, id: string, sourceLayer: string, filter: FilterSpecification, l: LineLook, width: number | ExpressionSpecification, src: LayerSource = { source: 'omt', minzoom: l.minzoom }) {
+  layers.push({
+    id,
+    type: 'line',
+    ...src,
+    'source-layer': sourceLayer,
+    filter,
+    layout: { visibility: visibleIf(l.show), 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': l.color, 'line-opacity': l.opacity, 'line-width': width, ...dashPaint(l.dash) },
+  });
+}
 
-  const wl = L.waterway;
-  const ww = wl.width;
-  const riverStops = [[8, 0.5, 0.1], [14, 1.6, 0.6], [18, 4, 1.5]].flatMap(([z, river, other]) => [z, ['match', ['get', 'class'], 'river', river * ww, other * ww]]);
-  const riverWidth = ['interpolate', ['exponential', 1.5], ['zoom'], ...riverStops] as ExpressionSpecification;
+function addAreas(d: Draft) {
+  const { wood, grass, wetland, bare, landuse, industrial, park, cemetery, institution, recreation, airport, limits } = d.s.layers;
+  addArea(d, 'wood', 'landcover', cls('wood'), wood);
+  addArea(d, 'grass', 'landcover', cls('grass', 'farmland'), grass);
+  addArea(d, 'wetland', 'landcover', cls('wetland'), wetland);
+  addArea(d, 'bare', 'landcover', cls('sand', 'rock', 'ice'), bare);
+  addArea(d, 'landuse', 'landuse', cls('residential', 'suburb', 'neighbourhood', 'quarter'), landuse);
+  addArea(d, 'industrial', 'landuse', cls('commercial', 'industrial', 'retail', 'railway', 'garages', 'quarry', 'dam', 'bus_station', 'military'), industrial);
+  addArea(d, 'park', 'park', ['all'], park);
+  addArea(d, 'park-landuse', 'landuse', cls('park'), park);
+  addArea(d, 'cemetery', 'landuse', cls('cemetery'), cemetery);
+  addArea(d, 'institution', 'landuse', cls('school', 'university', 'college', 'kindergarten', 'hospital', 'library'), institution);
+  addArea(d, 'recreation', 'landuse', cls('pitch', 'playground', 'track', 'stadium', 'recreation_ground', 'theme_park', 'zoo'), recreation);
+  addArea(d, 'airport', 'aeroway', ['all', isPolygon, cls('aerodrome', 'apron', 'runway', 'taxiway', 'helipad')], airport);
+  addArea(d, 'limits', '', ['all'], limits, { src: { source: 'limits', minzoom: limits.minzoom } });
+}
+
+function addWaterlines({ sources, layers }: Draft, water: NonNullable<StyleExtras['water']>) {
+  sources.waterlines = { type: 'image', ...water };
+  layers.push({ id: 'waterlines', type: 'raster', source: 'waterlines', paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } });
+}
+
+function addPiers(d: Draft) {
+  const { pier } = d.s.layers;
+  addArea(d, 'pier', 'transportation', ['all', isPolygon, cls('pier', 'bridge')], pier, { opaque: true });
+  const edge = { show: pier.show, color: pier.outline ? pier.outlineColor : pier.fill, opacity: 1, dash: 'solid' as const, minzoom: pier.minzoom };
+  addLine(d, 'pier-line', 'transportation', ['all', isLine, cls('pier')], edge, widths([[13, 0.5], [16, 2], [18, 5]], 1));
+}
+
+function addWaterways(d: Draft) {
+  const { waterway } = d.s.layers;
+  const stops = [[8, 0.5, 0.1], [14, 1.6, 0.6], [18, 4, 1.5]].flatMap(([z, river, other]) => [z, ['match', ['get', 'class'], 'river', river * waterway.width, other * waterway.width]]);
+  const width = ['interpolate', ['exponential', 1.5], ['zoom'], ...stops] as ExpressionSpecification;
   const isIntermittent: ExpressionSpecification = ['==', ['get', 'intermittent'], 1];
-  const waterways: FilterSpecification = ['all', cls('river', 'canal', 'stream'), notTunnel];
-  // Seasonal streams are dashed, the blue-line convention for water that comes and goes.
-  line('waterway', 'waterway', wl.intermittent ? [...waterways, ['!', isIntermittent]] : waterways, wl, riverWidth);
-  line('waterway-intermittent', 'waterway', [...waterways, isIntermittent], { ...wl, show: wl.show && wl.intermittent, dash: 'dashed' }, riverWidth);
+  const filter: FilterSpecification = ['all', cls('river', 'canal', 'stream'), notTunnel];
+  addLine(d, 'waterway', 'waterway', waterway.intermittent ? [...filter, ['!', isIntermittent]] : filter, waterway, width);
+  addLine(d, 'waterway-intermittent', 'waterway', [...filter, isIntermittent], { ...waterway, show: waterway.show && waterway.intermittent, dash: 'dashed' }, width);
+}
 
-  const rw = L.runway;
-  const aeroLine = (c: string): FilterSpecification => ['all', ['==', ['geometry-type'], 'LineString'], cls(c)];
-  line('runway', 'aeroway', aeroLine('runway'), rw, widths([[10, 1], [13, 4], [16, 25], [18, 60]], rw.width, rw.minWidth));
-  line('taxiway', 'aeroway', aeroLine('taxiway'), { ...rw, show: rw.show && rw.taxiways, opacity: rw.opacity * 0.8 }, widths([[12, 0.4], [14, 1.5], [18, 10]], rw.width, rw.minWidth / 2), { source: 'omt', minzoom: Math.max(12, rw.minzoom) });
+function addRunways(d: Draft) {
+  const { runway } = d.s.layers;
+  addLine(d, 'runway', 'aeroway', ['all', isLine, cls('runway')], runway, widths([[10, 1], [13, 4], [16, 25], [18, 60]], runway.width, runway.minWidth));
+  const taxiway = { ...runway, show: runway.show && runway.taxiways, opacity: runway.opacity * 0.8 };
+  addLine(d, 'taxiway', 'aeroway', ['all', isLine, cls('taxiway')], taxiway, widths([[12, 0.4], [14, 1.5], [18, 10]], runway.width, runway.minWidth / 2), { source: 'omt', minzoom: Math.max(12, runway.minzoom) });
+}
 
-  // Individual houses only exist in zoom-14 data; below the data's zoom, buildings come from merged tiles.
-  const b = L.building;
-  const bZoom = b.houses ? 14 : NATIVE_BUILDING_ZOOM;
-  const lowZoomBuildings = b.minzoom < bZoom;
-  area(
-    'building',
-    'building',
-    ['all'],
-    b,
-    lowZoomBuildings ? { source: merged('buildings', bZoom), minzoom: Math.max(minMergedZoom(bZoom), b.minzoom) } : { source: 'omt', minzoom: b.minzoom },
-    lowZoomBuildings ? 'building_outline' : 'building',
-    true,
-  );
+function addBuildings(d: Draft) {
+  const { building } = d.s.layers;
+  const dataZoom = building.houses ? MAX_TILE_ZOOM : NATIVE_BUILDING_ZOOM;
+  if (building.minzoom < dataZoom) {
+    const src = { source: mergedSource(d, 'buildings', dataZoom), minzoom: Math.max(minMergedZoom(dataZoom), building.minzoom) };
+    addArea(d, 'building', 'building', ['all'], building, { src, outlineLayer: 'building_outline', opaque: true });
+  } else addArea(d, 'building', 'building', ['all'], building, { opaque: true });
+}
 
-  // Boundaries by admin level: national and state (2–4), county (5–6), town and city (7–8).
-  const boundary = (id: 'boundary' | 'county' | 'town', min: number, max: number) =>
-    line(id, 'boundary', ['all', ['>=', ['get', 'admin_level'], min], ['<=', ['get', 'admin_level'], max], ['!=', ['get', 'maritime'], 1]], L[id], L[id].width as unknown as ExpressionSpecification);
-  boundary('boundary', 2, 4);
-  boundary('county', 5, 6);
-  boundary('town', 7, 8);
+function addBoundaries(d: Draft) {
+  for (const [id, minLevel, maxLevel] of [['boundary', 2, 4], ['county', 5, 6], ['town', 7, 8]] as const) {
+    const l = d.s.layers[id];
+    addLine(d, id, 'boundary', ['all', ['>=', ['get', 'admin_level'], minLevel], ['<=', ['get', 'admin_level'], maxLevel], ['!=', ['get', 'maritime'], 1]], l, l.width);
+  }
+}
 
-  // --- roads (optionally merged from detailed tiles so small roads show zoomed out) ---
-  const roadZoom = { standard: 0, more: 12, all: 14 }[L.roadDetail];
-  const roadSource = roadZoom ? merged('roads', roadZoom) : 'omt';
-  // A forced type draws from merged tiles of the zoom its data is complete at, ignoring its Min zoom.
-  const roadSrc = (k: RoadForceKey, floor = 0) => {
-    const l = L[k];
-    if (l.force) return { source: merged('roads', forceDataZoom(s, `layers.${k}`)), minzoom: Math.max(floor, forceFloor(s, `layers.${k}`)) };
-    return { source: roadSource, minzoom: Math.max(l.minzoom, floor, roadZoom ? minMergedZoom(roadZoom) : 0) };
+function addRoads(d: Draft) {
+  const { s, layers } = d;
+  const { path, service, minor, tertiary, major, ferry, motorway, rail, bridge } = s.layers;
+  const detailZoom = ROAD_DETAIL_ZOOM[s.layers.roadDetail];
+  const detailSource = detailZoom ? mergedSource(d, 'roads', detailZoom) : 'omt';
+  const sourceFor = (k: RoadForceKey, floor = 0): LayerSource => {
+    const l = s.layers[k];
+    if (l.force) return { source: mergedSource(d, 'roads', forceDataZoom(s, `layers.${k}`)), minzoom: Math.max(floor, forceFloor(s, `layers.${k}`)) };
+    return { source: detailSource, minzoom: Math.max(l.minzoom, floor, detailZoom ? minMergedZoom(detailZoom) : 0) };
   };
-  const roads = (...c: string[]): FilterSpecification => ['all', cls(...c), notTunnel];
-  // Bridges: a thin rule either side of the road, as engravers drew them, using the road's width as the gap.
-  const B = L.bridge;
-  const bridgeRules = (id: RoadForceKey, filter: FilterSpecification, l: LineStyle, gap: ExpressionSpecification) =>
+  const roads = (...classes: string[]): ExpressionSpecification => ['all', cls(...classes), notTunnel];
+  const addBridgeRules = (id: RoadForceKey, filter: ExpressionSpecification, l: LineStyle, gap: ExpressionSpecification) =>
     layers.push({
       id: `${id}-bridge`,
       type: 'line',
-      ...roadSrc(id, B.minzoom),
+      ...sourceFor(id, bridge.minzoom),
       'source-layer': 'transportation',
       filter: ['all', filter, isBridge],
-      layout: { visibility: vis(l.show && B.show), 'line-join': 'round' },
-      paint: { 'line-color': B.color, 'line-opacity': B.opacity, 'line-width': Math.max(B.minWidth, B.width), 'line-gap-width': gap, ...dashPaint(B.dash) },
-    } as LayerSpecification);
-  const road = (id: RoadForceKey, c: string[], l: LineStyle, stops: [number, number][], filter = roads(...c)) => {
+      layout: { visibility: visibleIf(l.show && bridge.show), 'line-join': 'round' },
+      paint: { 'line-color': bridge.color, 'line-opacity': bridge.opacity, 'line-width': Math.max(bridge.minWidth, bridge.width), 'line-gap-width': gap, ...dashPaint(bridge.dash) },
+    });
+  const addRoad = (id: RoadForceKey, filter: ExpressionSpecification, l: LineStyle, stops: [number, number][]) => {
     const width = widths(stops, l.width, l.minWidth);
-    line(id, 'transportation', filter, l, width, roadSrc(id));
-    bridgeRules(id, filter, l, width);
+    addLine(d, id, 'transportation', filter, l, width, sourceFor(id));
+    addBridgeRules(id, filter, l, width);
   };
-  road('path', ['path', 'track'], L.path, [[13, 0.3], [18, 1]]);
+
+  addRoad('path', roads('path', 'track'), path, [[13, 0.3], [18, 1]]);
   const noDriveways: ExpressionSpecification = ['!', ['in', ['coalesce', ['get', 'service'], ''], ['literal', ['driveway', 'parking_aisle']]]];
-  road('service', ['service'], L.service, [[12, 0.12], [14, 0.35], [18, 1.6]], L.service.driveways ? roads('service') : ['all', cls('service'), notTunnel, noDriveways]);
-  road('minor', ['minor'], L.minor, [[11, 0.15], [14, 0.5], [18, 2.2]]);
-  road('tertiary', ['tertiary'], L.tertiary, [[8, 0.3], [12, 0.8], [18, 4]]);
-  road('major', ['primary', 'secondary'], L.major, [[8, 0.3], [12, 0.8], [18, 4]]);
+  addRoad('service', service.driveways ? roads('service') : ['all', cls('service'), notTunnel, noDriveways], service, [[12, 0.12], [14, 0.35], [18, 1.6]]);
+  addRoad('minor', roads('minor'), minor, [[11, 0.15], [14, 0.5], [18, 2.2]]);
+  addRoad('tertiary', roads('tertiary'), tertiary, [[8, 0.3], [12, 0.8], [18, 4]]);
+  addRoad('major', roads('primary', 'secondary'), major, [[8, 0.3], [12, 0.8], [18, 4]]);
+  addLine(d, 'ferry', 'transportation', cls('ferry'), ferry, widths([[9, 0.4], [14, 0.8], [18, 1.5]], ferry.width, ferry.minWidth), sourceFor('ferry'));
 
-  // Ferry routes: dashed lines across the water, like the reference's ship channels.
-  line('ferry', 'transportation', cls('ferry'), L.ferry, widths([[9, 0.4], [14, 0.8], [18, 1.5]], L.ferry.width, L.ferry.minWidth), roadSrc('ferry'));
-
-  // Highways: dark casing with a paper core, like the double-ruled turnpikes of old maps.
-  const mw = L.motorway;
-  road('motorway', ['motorway', 'trunk'], mw, mw.double ? [[6, 0.6], [12, 2.6], [18, 10]] : [[6, 0.5], [12, 1.4], [18, 5]]);
+  addRoad('motorway', roads('motorway', 'trunk'), motorway, motorway.double ? [[6, 0.6], [12, 2.6], [18, 10]] : [[6, 0.5], [12, 1.4], [18, 5]]);
   layers.push({
     id: 'motorway-core',
     type: 'line',
-    ...roadSrc('motorway', 9),
+    ...sourceFor('motorway', 9),
     'source-layer': 'transportation',
     filter: roads('motorway', 'trunk'),
-    layout: { visibility: vis(mw.show && mw.double), 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': p.paper, 'line-width': widths([[9, 0.6], [12, 1.4], [18, 7]], mw.width) },
+    layout: { visibility: visibleIf(motorway.show && motorway.double), 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': s.palette.paper, 'line-width': widths([[9, 0.6], [12, 1.4], [18, 7]], motorway.width) },
   });
 
-  // Railways: thin line plus cross-ties drawn as a wide, short-dashed line.
-  const rail = L.rail;
-  const railFilter: FilterSpecification = ['all', cls('rail', 'transit'), notTunnel, ['!', ['has', 'service']]];
-  line('rail', 'transportation', railFilter, rail, widths([[8, 0.4], [14, 0.9], [18, 1.6]], rail.width, rail.minWidth), roadSrc('rail'));
-  bridgeRules('rail', railFilter, rail, rail.ties ? widths([[10, 2], [14, 3.5], [18, 7]], rail.width) : widths([[8, 0.4], [14, 0.9], [18, 1.6]], rail.width, rail.minWidth));
+  const railFilter: ExpressionSpecification = ['all', cls('rail', 'transit'), notTunnel, ['!', ['has', 'service']]];
+  const railWidth = widths([[8, 0.4], [14, 0.9], [18, 1.6]], rail.width, rail.minWidth);
+  const tieWidth = widths([[10, 2], [14, 3.5], [18, 7]], rail.width);
+  addLine(d, 'rail', 'transportation', railFilter, rail, railWidth, sourceFor('rail'));
+  addBridgeRules('rail', railFilter, rail, rail.ties ? tieWidth : railWidth);
   layers.push({
     id: 'rail-ties',
     type: 'line',
-    ...roadSrc('rail', 10),
+    ...sourceFor('rail', 10),
     'source-layer': 'transportation',
     filter: railFilter,
-    layout: { visibility: vis(rail.show && rail.ties), 'line-join': 'round' },
-    paint: { 'line-color': rail.color, 'line-opacity': rail.opacity, 'line-width': widths([[10, 2], [14, 3.5], [18, 7]], rail.width), 'line-dasharray': [0.15, 2.5] },
+    layout: { visibility: visibleIf(rail.show && rail.ties), 'line-join': 'round' },
+    paint: { 'line-color': rail.color, 'line-opacity': rail.opacity, 'line-width': tieWidth, 'line-dasharray': [0.15, 2.5] },
   });
+}
 
-  // --- labels ---
+function addLabels(d: Draft) {
+  const { s, layers } = d;
+  const { palette, labels } = s;
   const look = (k: LabelKey) => labelLook(s, k);
-  // Each class has its own halo (labels/style.ts); a label layer's id is label-<class>.
-  const haloPaint = (k: LabelKey) => {
-    const h = look(k).halo;
-    const [hr, hg, hb] = rgb(h.color);
-    return { 'text-halo-color': `rgba(${hr}, ${hg}, ${hb}, ${h.opacity})`, 'text-halo-width': h.width, 'text-halo-blur': h.blur };
-  };
-  const density = { 'text-padding': lb.padding, 'text-allow-overlap': lb.allowOverlap };
 
-  // The last searched place is drawn larger and placed first, so other labels give way.
-  const searched = lb.searchedName.trim().toLowerCase();
+  const searched = labels.searchedName.trim().toLowerCase();
   const isSearched: ExpressionSpecification = ['==', ['downcase', ['to-string', NAME]], searched];
-  const scaled = (v: number | ExpressionSpecification) => (searched ? (['*', v, ['case', isSearched, lb.searchedScale, 1]] as ExpressionSpecification) : v);
-  const textSize = (size: number) => ['interpolate', ['linear'], ['zoom'], ...SIZE_STOPS.flatMap(([z, f]) => [z, scaled(size * f)])] as ExpressionSpecification;
+  const scaled = (v: number | ExpressionSpecification) => (searched ? (['*', v, ['case', isSearched, labels.searchedScale, 1]] as ExpressionSpecification) : v);
+  const textSize = (size: number) => ['interpolate', ['linear'], ['zoom'], ...TEXT_SIZE_STOPS.flatMap(([z, f]) => [z, scaled(size * f)])] as ExpressionSpecification;
   const rank: ExpressionSpecification = ['coalesce', ['get', 'rank'], 99];
   const sortKey: ExpressionSpecification = searched ? ['case', isSearched, -1, rank] : rank;
 
-  // Label data: each zoom's own tiles, or names merged from detailed tiles so small places show zoomed out.
-  const detailZoom = { standard: 0, more: 11, all: 14 }[lb.detail];
-  const detailSource = detailZoom ? merged('detail', detailZoom) : 'omt';
-  // A forced class reads merged tiles of the zoom its names are complete at, ignoring its Min zoom.
-  // Water and hill names aren't in the Label data merge, so unforced they come straight from the tiles.
-  const labelSrc = (k: LabelForceKey | 'capital', native = false) => {
-    const c = lb[k];
-    if (k !== 'capital' && c.force) return { source: merged('detail', forceDataZoom(s, `labels.${k}`)), minzoom: forceFloor(s, `labels.${k}`) };
-    if (native) return { source: 'omt', minzoom: c.minzoom };
+  const detailZoom = LABEL_DETAIL_ZOOM[labels.detail];
+  const detailSource = detailZoom ? mergedSource(d, 'detail', detailZoom) : 'omt';
+  const sourceFor = (k: LabelForceKey | 'capital'): LayerSource => {
+    const c = labels[k];
+    if (k !== 'capital' && c.force) return { source: mergedSource(d, 'detail', forceDataZoom(s, `labels.${k}`)), minzoom: forceFloor(s, `labels.${k}`) };
+    if (UNMERGED_LABELS.includes(k)) return { source: 'omt', minzoom: c.minzoom };
     return { source: detailSource, minzoom: Math.max(c.minzoom, detailZoom ? minMergedZoom(detailZoom) : 0) };
   };
 
-  const symbol = (id: string, src: object, sourceLayer: string, filter: FilterSpecification, show: boolean, font: string, layout: object, color = p.label) =>
+  const addSymbol = (k: LabelKey, src: LayerSource, sourceLayer: string, filter: FilterSpecification, show: boolean, layout: SymbolLayout, color = palette.label) => {
+    const { font, halo } = look(k);
     layers.push({
-      id,
+      id: `label-${k}`,
       type: 'symbol',
       ...src,
       'source-layer': sourceLayer,
       filter,
-      layout: { visibility: vis(show), 'text-field': NAME, 'text-font': [font], ...density, ...layout },
-      paint: { 'text-color': color, ...haloPaint(id.replace('label-', '') as LabelKey) },
-    } as LayerSpecification);
+      layout: { visibility: visibleIf(show), 'text-field': NAME, 'text-font': [font], 'text-padding': labels.padding, 'text-allow-overlap': labels.allowOverlap, ...layout },
+      paint: { 'text-color': color, 'text-halo-color': haloColor(halo), 'text-halo-width': halo.width, 'text-halo-blur': halo.blur },
+    });
+  };
+  const pointLettering = (k: LabelKey, size: number | ExpressionSpecification = textSize(look(k).size)): SymbolLayout => ({
+    'text-size': size,
+    'text-letter-spacing': look(k).spacing,
+    'text-transform': transformFor(look(k).case),
+    'text-max-width': textMaxWidth(k),
+    'symbol-sort-key': sortKey,
+  });
 
-  // Street names are drawn by MapLibre itself, so their small caps enlarge only the first letter, and they can't be underlined.
-  const st = look('street');
-  symbol('label-street', { source: 'omt', minzoom: lb.street.minzoom }, 'transportation_name', cls('primary', 'secondary', 'tertiary', 'minor', 'trunk'), lb.street.show, st.font, {
-    ...(st.case === 'small' ? { 'text-field': ['format', ['slice', NAME, 0, 1], {}, ['slice', NAME, 1], { 'font-scale': SMALL_CAPS }] } : {}),
+  const street = look('street');
+  addSymbol('street', { source: 'omt', minzoom: labels.street.minzoom }, 'transportation_name', cls('primary', 'secondary', 'tertiary', 'minor', 'trunk'), labels.street.show, {
+    ...(street.case === 'small' ? { 'text-field': ['format', ['slice', NAME, 0, 1], {}, ['slice', NAME, 1], { 'font-scale': SMALL_CAPS }] } : {}),
     'symbol-placement': 'line',
-    'text-size': textSize(st.size),
-    'text-letter-spacing': st.spacing,
-    'text-transform': transformFor(st.case),
+    'text-size': textSize(street.size),
+    'text-letter-spacing': street.spacing,
+    'text-transform': transformFor(street.case),
     'text-max-angle': 30,
   });
 
-  const poiClasses = (Object.keys(POI_GROUPS) as PoiGroup[]).filter((g) => lb.poiGroups[g]).flatMap((g) => [...POI_GROUPS[g]]);
-  const poiFilter: ExpressionSpecification = ['all', ['in', ['get', 'class'], ['literal', poiClasses]], ['has', 'name']];
-  const poiShow = lb.poi.show && poiClasses.length > 0;
+  const poiClasses = (Object.keys(POI_GROUPS) as PoiGroup[]).filter((g) => labels.poiGroups[g]).flatMap((g) => [...POI_GROUPS[g]]);
+  const poiFilter: FilterSpecification = ['all', cls(...poiClasses), ['has', 'name']];
+  const poiShow = labels.poi.show && poiClasses.length > 0;
   layers.push({
     id: 'poi-marker',
     type: 'circle',
-    ...labelSrc('poi'),
+    ...sourceFor('poi'),
     'source-layer': 'poi',
     filter: poiFilter,
-    layout: { visibility: vis(poiShow && lb.poiMarker) },
-    paint: { 'circle-color': p.label, 'circle-radius': Math.max(1, look('poi').size * 0.18), 'circle-stroke-color': p.halo, 'circle-stroke-width': 0.8 },
-  } as LayerSpecification);
-  symbol('label-poi', labelSrc('poi'), 'poi', poiFilter, poiShow, look('poi').font, {
-    'text-size': textSize(look('poi').size),
-    'text-letter-spacing': look('poi').spacing,
-    'text-transform': transformFor(look('poi').case),
-    'text-max-width': 8,
-    'symbol-sort-key': sortKey,
-    ...(lb.poiMarker ? { 'text-anchor': 'left', 'text-offset': [POI_TEXT_GAP, 0] } : {}),
+    layout: { visibility: visibleIf(poiShow && labels.poiMarker) },
+    paint: { 'circle-color': palette.label, 'circle-radius': Math.max(1, look('poi').size * 0.18), 'circle-stroke-color': palette.halo, 'circle-stroke-width': 0.8 },
   });
+  addSymbol('poi', sourceFor('poi'), 'poi', poiFilter, poiShow, { ...pointLettering('poi'), ...(labels.poiMarker ? { 'text-anchor': 'left', 'text-offset': [POI_TEXT_GAP, 0] } : {}) });
 
-  symbol('label-water', labelSrc('water', true), 'water_name', ['all'], lb.water.show, look('water').font, {
-    'text-size': scaled(['match', ['get', 'class'], ['ocean', 'sea'], look('water').size * 1.4, ['bay', 'strait'], look('water').size * 1.15, look('water').size]),
-    'text-letter-spacing': look('water').spacing,
-    'text-transform': transformFor(look('water').case),
-    'text-max-width': 8,
-    'symbol-sort-key': sortKey,
-  }, p.waterLabel);
+  const waterSize = look('water').size;
+  const waterTextSize = scaled(match(['get', 'class'], WATER_SIZE.flatMap(([classes, factor]) => [classes, waterSize * factor]), waterSize));
+  addSymbol('water', sourceFor('water'), 'water_name', ['all'], labels.water.show, pointLettering('water', waterTextSize), palette.waterLabel);
+  addSymbol('peak', sourceFor('peak'), 'mountain_peak', ['all', cls('peak', 'volcano', 'saddle', 'ridge', 'cliff'), ['has', 'name']], labels.peak.show, pointLettering('peak'));
 
-  const place = (id: string, filter: ExpressionSpecification, k: LabelForceKey | 'capital') =>
-    symbol(id, labelSrc(k), 'place', filter, lb[k].show, look(k).font, {
-      'text-size': textSize(look(k).size),
-      'text-letter-spacing': look(k).spacing,
-      'text-transform': transformFor(look(k).case),
-      'text-max-width': 10,
-      'symbol-sort-key': sortKey,
-    });
-  // Hills: mixed-case italic like the reference's "Corey's Hill"; mountain_peak isn't in the merged label data.
-  symbol('label-peak', labelSrc('peak', true), 'mountain_peak', ['all', cls('peak', 'volcano', 'saddle', 'ridge', 'cliff'), ['has', 'name']], lb.peak.show, look('peak').font, {
-    'text-size': textSize(look('peak').size),
-    'text-letter-spacing': look('peak').spacing,
-    'text-transform': transformFor(look('peak').case),
-    'text-max-width': 8,
-    'symbol-sort-key': sortKey,
-  });
-
-  // OpenMapTiles marks national (2) and state/provincial (3–4) capitals.
   const isCapital: ExpressionSpecification = ['in', ['get', 'capital'], ['literal', [2, 3, 4]]];
-  place('label-island', cls('island'), 'island');
-  place('label-suburb', cls('suburb', 'borough', 'neighbourhood', 'quarter'), 'suburb');
-  place('label-village', cls('village', 'hamlet'), 'village');
-  place('label-town', cls('town'), 'town');
-  place('label-city', ['all', cls('city'), ['!', isCapital]], 'city');
-  place('label-capital', ['all', cls('city'), isCapital], 'capital');
+  const places: [LabelForceKey | 'capital', FilterSpecification][] = [
+    ['island', cls('island')],
+    ['suburb', cls('suburb', 'borough', 'neighbourhood', 'quarter')],
+    ['village', cls('village', 'hamlet')],
+    ['town', cls('town')],
+    ['city', ['all', cls('city'), ['!', isCapital]]],
+    ['capital', ['all', cls('city'), isCapital]],
+  ];
+  for (const [k, filter] of places) addSymbol(k, sourceFor(k), 'place', filter, labels[k].show, pointLettering(k));
+}
 
-  // Point labels are drawn from `data` copies, all halos before all text, so no halo covers another label's text.
-  sources.fitted = { type: 'geojson', data: extras.labels.data };
+function addFittedLabels({ s, sources, layers }: Draft, { mode, data }: StyleExtras['labels']) {
+  const { palette } = s;
+  sources.fitted = { type: 'geojson', data };
   const halos: LayerSpecification[] = [];
   const texts: LayerSpecification[] = [];
   for (const id of POINT_LABEL_LAYERS) {
-    const orig = layers.find((l) => l.id === id) as Extract<LayerSpecification, { type: 'symbol' }>;
-    const straight: any = { ...structuredClone(orig), id: `${id}-fit`, source: 'fitted', filter: ['all', ['==', ['get', '_layer'], id], ['!', isLetter]] };
-    delete straight['source-layer'];
-    delete straight.minzoom;
-    straight.layout = { ...straight.layout, 'text-allow-overlap': true, 'text-ignore-placement': true };
-    const curved: any = { ...structuredClone(straight), id: `${id}-fit-curve`, filter: ['all', ['==', ['get', '_layer'], id], isLetter] };
-    curved.layout = { ...curved.layout, ...LETTER_LAYOUT, 'text-size': timesScale(curved.layout['text-size']) };
-    // Fitted text arrives already cased, in runs that alternate full size and small caps.
-    straight.layout = { ...straight.layout, 'text-field': RUNS_FIELD, 'text-transform': 'none' };
-    // A sort key makes MapLibre drop per-letter symbols entirely.
-    delete curved.layout['symbol-sort-key'];
-    delete curved.layout['text-max-width'];
-    for (const c of [straight, curved]) {
-      // The halo pass fills the letters with the halo colour too, so no seam shows between halo ring and text.
-      halos.push({ ...structuredClone(c), id: `${c.id}-halo`, paint: { ...c.paint, 'text-color': c.paint['text-halo-color'] } });
-      texts.push({ ...c, paint: { ...c.paint, 'text-halo-width': 0 } });
+    const original = layers.find((l) => l.id === id) as LabelLayer;
+    const ofLabel: ExpressionSpecification = ['==', ['get', '_layer'], id];
+    const layout: SymbolLayout = { ...original.layout, 'text-allow-overlap': true, 'text-ignore-placement': true };
+    const curvedLayout: SymbolLayout = { ...layout, ...LETTER_LAYOUT, 'text-size': timesLetterScale(layout['text-size'] as ExpressionSpecification) };
+    delete curvedLayout['symbol-sort-key'];
+    delete curvedLayout['text-max-width'];
+    const copies: LabelLayer[] = [
+      { id: `${id}-fit`, type: 'symbol', source: 'fitted', filter: ['all', ofLabel, ['!', isLetter]], layout: { ...layout, 'text-field': RUNS_FIELD, 'text-transform': 'none' }, paint: original.paint },
+      { id: `${id}-fit-curve`, type: 'symbol', source: 'fitted', filter: ['all', ofLabel, isLetter], layout: curvedLayout, paint: original.paint },
+    ];
+    for (const copy of copies) {
+      halos.push({ ...copy, id: `${copy.id}-halo`, paint: { ...copy.paint, 'text-color': copy.paint['text-halo-color'] } });
+      texts.push({ ...copy, paint: { ...copy.paint, 'text-halo-width': 0 } });
     }
-    if (extras.labels.mode === 'ghost') orig.paint = { ...orig.paint, 'text-opacity': 0 };
-    else orig.layout = { ...orig.layout, visibility: 'none' };
+    if (mode === 'ghost') original.paint = { ...original.paint, 'text-opacity': 0 };
+    else original.layout = { ...original.layout, visibility: 'none' };
   }
-  // Underlines come from labels/fit.ts as lines, in the label's colour over a halo of its own.
-  const underline = {
+
+  const underline: LayerSpecification = {
     id: 'label-underline',
     type: 'line',
     source: 'fitted',
     filter: ['==', ['get', '_layer'], 'underline'],
-    paint: { 'line-color': ['case', ['==', ['get', '_of'], 'label-water'], p.waterLabel, p.label], 'line-width': ['get', '_w'] },
-  } as LayerSpecification;
-  const perLabel = (f: (k: LabelKey) => unknown, fallback: unknown) => ['match', ['get', '_of'], ...POINT_LABEL_LAYERS.flatMap((id) => [id, f(id.replace('label-', '') as LabelKey)]), fallback];
+    paint: { 'line-color': ['case', ['==', ['get', '_of'], 'label-water'], palette.waterLabel, palette.label], 'line-width': ['get', '_w'] },
+  };
+  const perLabel = (value: (halo: LabelLook['halo']) => unknown, fallback: unknown) =>
+    match(['get', '_of'], POINT_LABEL_LAYERS.flatMap((id) => [id, value(labelLook(s, labelKeyOf(id)).halo)]), fallback);
   halos.push({
-    ...(underline as object),
+    ...underline,
     id: 'label-underline-halo',
     paint: {
-      'line-color': perLabel((k) => haloPaint(k)['text-halo-color'], 'rgba(0, 0, 0, 0)'),
-      'line-width': ['+', ['get', '_w'], perLabel((k) => look(k).halo.width * 2, 0)],
-      'line-blur': perLabel((k) => look(k).halo.blur, 0),
+      'line-color': perLabel(haloColor, 'rgba(0, 0, 0, 0)'),
+      'line-width': ['+', ['get', '_w'], perLabel((halo) => halo.width * 2, 0)],
+      'line-blur': perLabel((halo) => halo.blur, 0),
     },
-  } as unknown as LayerSpecification);
+  });
   layers.push(...halos, underline, ...texts);
-
-  // No glyph server: MapLibre draws glyphs from the web fonts in fonts.ts, at double resolution.
-  return { version: 8, sources, layers };
 }
 
-/** Water-only style for the hidden mask map: water white, everything else black. */
+export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification {
+  const d: Draft = {
+    s,
+    sources: {
+      omt: { type: 'vector', url: TILES_URL },
+      limits: { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'MultiPolygon', coordinates: s.target.limits } } },
+    },
+    layers: [],
+  };
+  addAreas(d);
+  if (extras.water) addWaterlines(d, extras.water);
+  addPiers(d);
+  addWaterways(d);
+  addRunways(d);
+  addBuildings(d);
+  addBoundaries(d);
+  addRoads(d);
+  addLabels(d);
+  addFittedLabels(d, extras.labels);
+  return { version: 8, sources: d.sources, layers: d.layers };
+}
+
 export function buildMaskStyle(s: Settings): StyleSpecification {
   return {
     version: 8,

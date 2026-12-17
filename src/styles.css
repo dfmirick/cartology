@@ -8,8 +8,6 @@
   src: url('/fonts/ttf/IM-Fell-English-Italic.ttf') format('truetype');
   font-style: italic;
 }
-/* The panel's own font, bundled so it looks the same on every device (fetched by `npm run fonts`).
-   Variable in weight and optical size: small text gets Inter's text cut, as San Francisco does. */
 @font-face {
   font-family: 'Inter';
   src: url('/fonts/ui/Inter.ttf') format('truetype');
@@ -23,57 +21,45 @@
   font-weight: 100 900;
 }
 
-/* Blueprint panel: white ink on blue, one border colour, boxed controls.
-   Lines and text are opaque colours, each the white tint it replaces as seen on a control, so they look
-   the same on every surface; only the surfaces themselves (--field, --hover, --tint) are translucent
-   white, so they stack. */
 :root {
-  --bg: #24476e; /* also written out as %2324476e in the SVG data URLs below */
+  --bg: #24476e;
   --ink: #ffffff;
-  --ink-hover: #e0e5eb; /* white things hovered: ticked checkboxes, on style toggles, the Export button, the map controls */
-  --muted: #c6d6e8; /* secondary text, hovered borders, and borders on white */
-  --edge: #8a9db2; /* the one border colour; units and placeholders use it too */
+  --ink-hover: #e0e5eb;
+  --muted: #c6d6e8;
+  --edge: #8a9db2;
   --edge-hover: var(--muted);
-  --faint: #667e9a; /* dividers, and anything disabled */
+  --faint: #667e9a;
   --acc: #f3d27a;
   --warn: #ffb4a8;
-  --field: rgba(255, 255, 255, 0.08); /* a control at rest */
-  --hover: rgba(255, 255, 255, 0.16); /* a control hovered, or a section or layer head open */
-  --hover-strong: rgba(255, 255, 255, 0.2); /* an open head hovered */
-  --tint: rgba(255, 255, 255, 0.035); /* an open section or layer's body */
-  --menu: #36567a; /* menus: a control's colour, made solid to float over the panel */
-  /* Two type sizes and two weights: --text for everything, --text-small for secondary text (headings over
-     groups, units, counts, notes, links, status); 400, and 600 for emphasis. */
+  --field: rgba(255, 255, 255, 0.08);
+  --hover: rgba(255, 255, 255, 0.16);
+  --hover-strong: rgba(255, 255, 255, 0.2);
+  --tint: rgba(255, 255, 255, 0.035);
+  --menu: #36567a;
   --text: 10px;
   --text-small: 9.5px;
   --bold: 600;
-  /* Corners by size: the panel, then what floats or groups others (menus, the view switch, the map
-     controls), 29–32 px controls and sections, 22–26 px controls, checkboxes, swatches. Something nested
-     inside a border takes its parent's radius less that border. */
   --radius-panel: 8px;
   --radius-menu: 6px;
   --radius-lg: 5px;
   --radius: 4px;
   --radius-sm: 3px;
   --radius-xs: 2px;
-  --cw: 84px; /* every control in a row shares this width, so the reset buttons line up */
+  --cw: 84px;
   --panel-w: 280px;
   --gap: 10px;
-  /* One fade for every state change (checkboxes, buttons, borders), one motion for things that open. */
   --fade: 0.5s ease;
-  /* One soft shadow for everything that floats over the map: the panel, its show tile and the map controls. */
   --shadow: 0 2px 8px rgba(8, 20, 40, 0.18);
-  --shadow-menu: 0 8px 19px rgba(8, 20, 40, 0.4); /* menus, which float over the panel too */
+  --shadow-menu: 0 8px 19px rgba(8, 20, 40, 0.4);
   --move: var(--fold) var(--move-ease);
   --fold: 0.3s;
   --move-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-  --tile: calc(2 * 13px + 29px); /* the show tile: the hide button and the panel's 13 px padding around it */
+  --tile: calc(2 * 13px + 29px);
 }
 
 * {
   box-sizing: border-box;
 }
-
 html,
 body {
   margin: 0;
@@ -82,7 +68,6 @@ body {
   background: #8f8676;
   font: var(--text)/1.35 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
-
 button,
 input,
 select {
@@ -92,8 +77,27 @@ select {
 button {
   cursor: pointer;
 }
+.reset,
+.box,
+.check,
+.tpl,
+.segmented button,
+.split,
+.foot-btn,
+.split-main,
+.split-caret,
+.menu-item,
+.link,
+.hide-panel,
+.searchbox {
+  transition: background-color var(--fade), border-color var(--fade), color var(--fade), opacity var(--fade), box-shadow var(--fade);
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
 
-/* ---- the floating panel ---- */
 #panel {
   position: fixed;
   top: var(--gap);
@@ -109,8 +113,6 @@ button {
   box-shadow: var(--shadow);
   color-scheme: dark;
 }
-/* The panel's contents keep the open panel's size whatever the panel's own box does, so when the
-   box folds down to the show tile its contents are clipped rather than squeezed. */
 #panel-inner {
   position: absolute;
   top: 0;
@@ -120,15 +122,36 @@ button {
   display: flex;
   flex-direction: column;
 }
-/* The panel's right edge: a strip to drag for its width, marked by three white dots at its middle.
-   The dots hide while the panel's scrollbar shows, which would otherwise run over them. */
+#panel svg[viewBox='0 0 16 16'],
+#show-panel svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.85;
+}
+#show-panel svg[viewBox='0 -960 960 960'] {
+  width: 16px;
+  height: 16px;
+}
+#panel :focus-visible,
+#show-panel:focus-visible {
+  outline: 1.5px solid var(--acc);
+  outline-offset: -1.5px;
+}
+#panel ::selection {
+  background: var(--acc);
+  color: var(--bg);
+}
+#panel input::placeholder {
+  color: var(--edge);
+}
+
 .panel-resize {
   position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
   z-index: 5;
-  width: 13px; /* the panel's side padding, the column between its boxes and its edge */
+  width: 13px;
   cursor: ew-resize;
   touch-action: none;
 }
@@ -136,9 +159,9 @@ button {
   content: '';
   position: absolute;
   top: 50%;
-  right: 5px; /* centred in the 13 px column */
+  right: 5px;
   width: 3px;
-  height: 18px; /* three whole 6 px tiles, so the last dot isn't clipped */
+  height: 18px;
   transform: translateY(-50%);
   background: radial-gradient(circle, var(--ink) 1.1px, transparent 1.5px) 0 0 / 3px 6px repeat-y;
   opacity: 0.55;
@@ -159,9 +182,7 @@ body.resizing-panel {
   cursor: ew-resize;
   user-select: none;
 }
-/* Hiding the panel folds its box up into the show tile (the hide button and the blue around it),
-   clipping what's inside, while everything but the hide button fades out; showing it unfolds the
-   same way. The transitions only run while it folds, so dragging the panel's width isn't delayed. */
+
 body.collapsed #panel {
   width: var(--tile);
   bottom: calc(100% - var(--gap) - var(--tile));
@@ -186,13 +207,15 @@ body.panel-folding :is(.searchbox, .segmented, #panel-scroll, #panel-foot, .pane
 body.panel-folding #panel-top {
   transition: border-color var(--move);
 }
-/* The hide and show buttons are two buttons standing in for one: the one taking over from a hovered
-   click holds its hover look (main.ts), there at once rather than faded in from scratch. */
-:is(.hide-panel, #show-panel).held {
-  transition: none;
+#panel-scroll,
+#panel-foot {
+  transition: opacity var(--fade);
 }
-/* Collapsed, the panel leaves a small tile of itself behind: the same blue surround (the panel's
-   gap and top padding) around the same button, so the button and its icon stay exactly in place. */
+body.original #panel-scroll,
+body.original #panel-foot {
+  opacity: 0.4;
+}
+
 #show-tile {
   position: fixed;
   top: var(--gap);
@@ -209,8 +232,9 @@ body.collapsed #show-tile {
   visibility: visible;
 }
 body.panel-folding.collapsed #show-tile {
-  transition: visibility 0s var(--fold); /* appears as the folding panel reaches it */
+  transition: visibility 0s var(--fold);
 }
+.hide-panel,
 #show-panel {
   width: 29px;
   height: 29px;
@@ -221,37 +245,23 @@ body.panel-folding.collapsed #show-tile {
   border-radius: var(--radius-lg);
   background: var(--field);
   color: var(--muted);
+}
+.hide-panel {
+  flex: none;
+}
+#show-panel {
   transition: background-color var(--fade), border-color var(--fade), color var(--fade);
 }
+.hide-panel:hover,
+.hide-panel.held,
 #show-panel:hover,
 #show-panel.held {
   border-color: var(--edge-hover);
   background: var(--hover);
   color: var(--ink);
 }
-/* Icons are drawn on a 16 grid; at 13 px a heavier stroke keeps them at the same 1.5 px line. */
-#panel svg[viewBox='0 0 16 16'],
-#show-panel svg {
-  width: 13px;
-  height: 13px;
-  stroke-width: 1.85;
-}
-/* Material glyphs are filled and keep their own size (the show button's map matches the hide button's). */
-#show-panel svg[viewBox='0 -960 960 960'] {
-  width: 16px;
-  height: 16px;
-}
-#panel :focus-visible,
-#show-panel:focus-visible {
-  outline: 1.5px solid var(--acc);
-  outline-offset: -1.5px;
-}
-#panel ::selection {
-  background: var(--acc);
-  color: var(--bg);
-}
-#panel input::placeholder {
-  color: var(--edge);
+:is(.hide-panel, #show-panel).held {
+  transition: none;
 }
 
 #panel-top {
@@ -281,26 +291,8 @@ body.panel-folding.collapsed #show-tile {
   border-color: var(--edge-hover);
   background: var(--hover);
 }
-.hide-panel:hover,
-.hide-panel.held {
-  border-color: var(--edge-hover);
-  background: var(--hover);
-  color: var(--ink);
-}
 .searchbox:focus-within {
   border-color: var(--acc);
-}
-.hide-panel {
-  flex: none;
-  width: 29px;
-  height: 29px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 1px solid var(--edge);
-  border-radius: var(--radius-lg);
-  background: var(--field);
-  color: var(--muted);
 }
 .search {
   position: relative;
@@ -333,18 +325,18 @@ body.panel-folding.collapsed #show-tile {
 .search-results {
   position: absolute;
   z-index: 20;
-  left: -1px; /* to the bar's outer edges */
+  left: -1px;
   right: -1px;
   top: calc(100% + 4px);
   margin: 0;
   padding: 3px;
-  animation: fade-in var(--fade);
   list-style: none;
   border: 1px solid var(--edge);
   border-radius: var(--radius-menu);
   background: var(--menu);
   color: var(--ink);
   box-shadow: var(--shadow-menu);
+  animation: fade-in var(--fade);
 }
 .search-results li {
   display: flex;
@@ -411,7 +403,6 @@ body.panel-folding.collapsed #show-tile {
   margin-top: 11px;
 }
 
-/* ---- templates ---- */
 .tpl-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -421,7 +412,7 @@ body.panel-folding.collapsed #show-tile {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 5px 4px; /* the narrower sides leave room for the names at --text-small */
+  padding: 5px 4px;
   border: 1px solid var(--edge);
   border-radius: var(--radius-lg);
   background: var(--field);
@@ -433,7 +424,6 @@ body.panel-folding.collapsed #show-tile {
   border-color: var(--edge-hover);
   background: var(--hover);
 }
-/* The chosen template is filled white like the selected view mode, and stays so on hover. */
 .tpl[aria-pressed='true'],
 .tpl[aria-pressed='true']:hover {
   border-color: var(--ink);
@@ -451,7 +441,6 @@ body.panel-folding.collapsed #show-tile {
   text-overflow: ellipsis;
 }
 
-/* ---- sections ---- */
 .sec {
   margin-bottom: 5px;
   border: 1px solid var(--edge);
@@ -462,7 +451,6 @@ body.panel-folding.collapsed #show-tile {
   background: var(--tint);
 }
 .sec-head {
-  transition: background-color var(--fade), border-color var(--fade);
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 13px 29px;
@@ -476,6 +464,7 @@ body.panel-folding.collapsed #show-tile {
   background: var(--field);
   color: var(--ink);
   text-align: left;
+  transition: background-color var(--fade), border-color var(--fade);
 }
 .sec-head:hover,
 .sec.open .sec-head {
@@ -519,8 +508,6 @@ body.panel-folding.collapsed #show-tile {
   gap: 2px;
   padding: 5px 8px 8px;
 }
-
-/* Sliding open and shut: the grid row grows from 0 to the content's height. */
 .fold {
   display: grid;
   grid-template-rows: 0fr;
@@ -539,17 +526,6 @@ body.panel-folding.collapsed #show-tile {
   opacity: 1;
 }
 
-/* Original ignores the settings, so everything below the view switch is off. */
-#panel-scroll,
-#panel-foot {
-  transition: opacity var(--fade);
-}
-body.original #panel-scroll,
-body.original #panel-foot {
-  opacity: 0.4;
-}
-
-/* ---- rows: label, reset, control ---- */
 .row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 22px var(--cw);
@@ -561,27 +537,6 @@ body.original #panel-foot {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.reset,
-.box,
-.check,
-.tpl,
-.segmented button,
-.split,
-.foot-btn,
-.split-main,
-.split-caret,
-.menu-item,
-.link,
-.hide-panel,
-.searchbox {
-  transition: background-color var(--fade), border-color var(--fade), color var(--fade), opacity var(--fade), box-shadow var(--fade);
-}
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-}
-
 .reset {
   width: 22px;
   height: 22px;
@@ -604,6 +559,7 @@ body.original #panel-foot {
   opacity: 0.6;
   cursor: default;
 }
+
 .box {
   position: relative;
   display: flex;
@@ -638,6 +594,10 @@ button.box:focus-visible {
   background: none;
   color: var(--ink);
 }
+.box.num {
+  padding-right: 0;
+  overflow: hidden;
+}
 .box.num input {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -647,10 +607,8 @@ button.box:focus-visible {
   color: var(--edge);
   font-size: var(--text-small);
 }
-/* Up/down arrows: a full-height column on the number box's right edge, split like the section chevrons. */
-.box.num {
-  padding-right: 0;
-  overflow: hidden;
+.unit:empty {
+  display: none;
 }
 .steps {
   flex: none;
@@ -688,14 +646,10 @@ button.box:focus-visible {
   opacity: 0.55;
   cursor: default;
 }
-/* A bigger target for fingers. */
 @media (pointer: coarse) {
   .steps {
     width: 18px;
   }
-}
-.unit:empty {
-  display: none;
 }
 .box.select {
   padding: 0;
@@ -742,6 +696,7 @@ button.box:focus-visible {
   opacity: 0;
   cursor: pointer;
 }
+
 .ctl-check {
   width: var(--cw);
   display: flex;
@@ -749,7 +704,6 @@ button.box:focus-visible {
   justify-content: flex-end;
   gap: 6px;
 }
-/* Force show's limits on hover; yellow once it turned itself off, when a click zooms back to where it works. */
 .force-info {
   display: grid;
   place-items: center;
@@ -785,31 +739,24 @@ button.box:focus-visible {
   border-color: var(--edge-hover);
   background-color: var(--hover);
 }
-.check:checked:hover {
-  background-color: var(--ink-hover);
-}
 .check:indeterminate {
   border-color: var(--ink);
   background-color: var(--ink);
-}
-/* A dash, not a tick, on a mixed checkbox. */
-.check:indeterminate {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2324476e' stroke-width='1.9' stroke-linecap='round'%3E%3Cpath d='M4.5 8h7'/%3E%3C/svg%3E");
-}
-.check:indeterminate:hover {
-  background-color: var(--ink-hover);
 }
 .check:checked {
   border-color: var(--ink);
   background-color: var(--ink);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2324476e' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5'/%3E%3C/svg%3E");
 }
+.check:checked:hover,
+.check:indeterminate:hover {
+  background-color: var(--ink-hover);
+}
 #panel .check:focus-visible {
   outline-offset: 1px;
 }
 
-
-/* A section's All row: one checkbox over its layer checkboxes, with a count of what shows. */
 .all-row {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
@@ -821,7 +768,6 @@ button.box:focus-visible {
   border-bottom: 1px solid var(--faint);
   cursor: pointer;
 }
-/* Its box draws a plus for Select all and a dash for Deselect all: two bars, the upright one fading out, so the switch fades. */
 .all-box {
   position: relative;
   display: grid;
@@ -836,7 +782,7 @@ button.box:focus-visible {
 .all-icon {
   position: absolute;
   inset: 0;
-  color: var(--muted); /* light in an empty box */
+  color: var(--muted);
   pointer-events: none;
   transition: color var(--fade);
 }
@@ -858,7 +804,7 @@ button.box:focus-visible {
 }
 .all-box .check:checked + .all-icon,
 .all-box .check:indeterminate + .all-icon {
-  color: var(--bg); /* dark in a filled box, as the tick */
+  color: var(--bg);
 }
 .all-box .check:checked + .all-icon::after {
   opacity: 0;
@@ -871,7 +817,7 @@ button.box:focus-visible {
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
 }
-/* ---- layers: visibility, then a box whose head opens the layer's settings inside it ---- */
+
 .layer {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
@@ -895,9 +841,6 @@ button.box:focus-visible {
 .layer-box:hover {
   border-color: var(--edge-hover);
 }
-.layer-head:hover {
-  background: var(--hover);
-}
 .layer.open .layer-box {
   background: var(--tint);
 }
@@ -916,9 +859,12 @@ button.box:focus-visible {
   text-align: left;
   transition: background-color var(--fade), border-color var(--fade);
 }
+.layer-head:hover {
+  background: var(--hover);
+}
 .layer.open .layer-head {
   border-bottom-color: var(--edge);
-  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0; /* inside the layer box's border */
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
   background: var(--hover);
 }
 .layer.open .layer-head:hover {
@@ -958,19 +904,12 @@ button.box:focus-visible {
   padding: 3px 6px 6px;
 }
 
-/* ---- lettering: the Defaults' boxes, Style toggles and Case switch ---- */
 .layer.lettering-default .layer-box {
   border-style: dashed;
 }
 .layer.lettering-default .layer-name {
   font-weight: var(--bold);
 }
-.layer-tag {
-  color: var(--muted);
-  font-style: italic;
-  font-size: var(--text-small);
-}
-/* A label's setting that follows the Default shows the Default's value, greyed. */
 .box.inherit select,
 .box.inherit input,
 .box.inherit .hex {
@@ -1000,7 +939,7 @@ button.box:focus-visible {
   min-width: 0;
   padding: 0;
   border: 0;
-  border-left: 1px solid var(--edge); /* inner dividers are --edge, as in the number box and split button */
+  border-left: 1px solid var(--edge);
   background: none;
   color: var(--ink);
   font: inherit;
@@ -1014,7 +953,6 @@ button.box:focus-visible {
 .type-tool:hover {
   background: var(--hover);
 }
-/* On reads like a ticked checkbox: filled white, blue glyph. */
 .type-tool.on {
   background: var(--ink);
   color: var(--bg);
@@ -1038,13 +976,12 @@ button.box:focus-visible {
 }
 .small-caps {
   display: inline-block;
-  font-size: 7.5px; /* the small capitals of the AB glyph; its first letter is full size */
+  font-size: 7.5px;
 }
 .small-caps::first-letter {
   font-size: var(--text);
 }
 
-/* Subheadings sit centred in a dashed line, with equal space above and below. */
 .sub {
   display: flex;
   align-items: center;
@@ -1065,14 +1002,12 @@ button.box:focus-visible {
 .layer-body > .sub:first-child {
   margin-top: 3px;
 }
-/* Rows shown only while a setting allows them: they sit in the section as if unwrapped. */
 .when {
   display: contents;
 }
 .when[hidden] {
   display: none;
 }
-/* Rows that don't apply right now: still there, faded and out of reach (inert). */
 .when.muted-rows > * {
   opacity: 0.4;
 }
@@ -1094,8 +1029,8 @@ button.box:focus-visible {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.link.quiet {
-  color: var(--muted);
+.link:hover:not(:disabled) {
+  color: var(--ink);
 }
 .section-reset {
   margin-top: 8px;
@@ -1122,7 +1057,6 @@ button.box:focus-visible {
   align-self: center;
 }
 
-/* Add a font: the panel's own rows, with a full-width search box like the place search. */
 .fontpicker {
   display: flex;
   flex-direction: column;
@@ -1134,12 +1068,11 @@ button.box:focus-visible {
   margin: 2px 0;
   color: var(--muted);
 }
-/* A family in its own face, in the label column; its add button sits in the reset column. */
 .font-name {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 13px; /* a preview of the family, so larger than the panel's own text */
+  font-size: 13px;
   line-height: 1.2;
 }
 .reset.add {
@@ -1149,7 +1082,6 @@ button.box:focus-visible {
   display: none;
 }
 
-/* ---- foot: Save and Export ---- */
 #panel-foot {
   display: flex;
   flex-direction: column;
@@ -1200,6 +1132,13 @@ button.box:focus-visible {
   border-radius: var(--radius-lg);
   background: var(--field);
 }
+.split.primary {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+.split:hover {
+  border-color: var(--edge-hover);
+}
 .split-main,
 .split-caret {
   border: 0;
@@ -1207,8 +1146,12 @@ button.box:focus-visible {
   color: var(--ink);
 }
 .split-main {
-  border-radius: calc(var(--radius-lg) - 1px) 0 0 calc(var(--radius-lg) - 1px); /* inside the split's border */
+  border-radius: calc(var(--radius-lg) - 1px) 0 0 calc(var(--radius-lg) - 1px);
   font-weight: var(--bold);
+}
+.split-main:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .split-caret {
   display: grid;
@@ -1220,9 +1163,9 @@ button.box:focus-visible {
 .split-caret[aria-expanded='true'] {
   background: var(--hover);
 }
-.split.primary {
-  border-color: var(--ink);
-  background: var(--ink);
+.split-main:hover:not(:disabled),
+.split-caret:hover {
+  background: var(--hover);
 }
 .split.primary .split-main,
 .split.primary .split-caret {
@@ -1234,13 +1177,14 @@ button.box:focus-visible {
 .split.primary .split-caret[aria-expanded='true'] {
   background: var(--ink-hover);
 }
+.split.primary .split-main:hover:not(:disabled),
+.split.primary .split-caret:hover {
+  background: var(--ink-hover);
+}
 #panel .split.primary :focus-visible {
   outline-color: var(--bg);
 }
-.split-main:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
+
 .menu {
   position: absolute;
   z-index: 30;
@@ -1294,20 +1238,6 @@ button.box:focus-visible {
 .menu-item:focus-visible {
   background: var(--hover);
 }
-.split:hover {
-  border-color: var(--edge-hover);
-}
-.split-main:hover:not(:disabled),
-.split-caret:hover {
-  background: var(--hover);
-}
-.split.primary .split-main:hover:not(:disabled),
-.split.primary .split-caret:hover {
-  background: var(--ink-hover);
-}
-.link:hover:not(:disabled) {
-  color: var(--ink);
-}
 .menu-item[aria-checked='true'] {
   font-weight: var(--bold);
 }
@@ -1326,7 +1256,88 @@ button.box:focus-visible {
   background: var(--faint);
 }
 
-/* ---- the map ---- */
+#stage .maplibregl-ctrl-top-right .maplibregl-ctrl {
+  margin: var(--gap) var(--gap) 0 0;
+}
+#stage .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
+  margin: 0 var(--gap) var(--gap) 0;
+}
+#stage .maplibregl-ctrl-group,
+#stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
+  border: 1px solid var(--muted);
+  border-radius: var(--radius-menu);
+  background: var(--ink);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+#stage .maplibregl-ctrl-group button,
+#stage .maplibregl-ctrl-attrib-button {
+  width: 28px;
+  height: 28px;
+  background-color: transparent;
+  transition: background-color var(--fade), border-color var(--fade), color var(--fade), opacity var(--fade), box-shadow var(--fade);
+}
+#stage .maplibregl-ctrl-group button + button {
+  border-top: 1px solid var(--muted);
+}
+#stage .maplibregl-ctrl-group button:not(:disabled):hover,
+#stage .maplibregl-ctrl-attrib-button:hover {
+  background-color: var(--ink-hover);
+}
+#stage .maplibregl-ctrl-group button:focus,
+#stage .maplibregl-ctrl-attrib-button:focus {
+  box-shadow: none;
+}
+#stage .maplibregl-ctrl-group button:focus-visible,
+#stage .maplibregl-ctrl-attrib-button:focus-visible {
+  outline: 1.5px solid var(--bg);
+  outline-offset: -3px;
+}
+#stage .maplibregl-ctrl button.maplibregl-ctrl-zoom-in .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%2324476e' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M9.5 14h9M14 9.5v9'/%3E%3C/svg%3E");
+}
+#stage .maplibregl-ctrl button.maplibregl-ctrl-zoom-out .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%2324476e' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M9.5 14h9'/%3E%3C/svg%3E");
+}
+#stage .maplibregl-ctrl button.maplibregl-ctrl-compass .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' stroke='%2324476e' stroke-width='1.3' stroke-linejoin='round'%3E%3Cpath d='M14 7l3 7h-6z' fill='%2324476e'/%3E%3Cpath d='M14 21l3-7h-6z' fill='none'/%3E%3C/svg%3E");
+}
+#stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
+  box-sizing: border-box;
+  min-height: 30px;
+  padding: 0 28px 0 0;
+  color: #506c8b;
+  font-size: var(--text-small);
+  line-height: 28px;
+}
+#stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact-show {
+  padding: 0 34px 0 10px;
+}
+#stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact.folding {
+  overflow: hidden;
+  padding: 0 28px 0 0;
+}
+#stage .maplibregl-ctrl-attrib.folding .maplibregl-ctrl-attrib-inner {
+  position: absolute;
+  top: 0;
+  right: 34px;
+}
+#stage .maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-button {
+  border-left-color: var(--muted);
+}
+#stage .maplibregl-ctrl-attrib a {
+  color: var(--bg);
+  font-weight: var(--bold);
+}
+#stage .maplibregl-ctrl-attrib-button {
+  border-left: 1px solid transparent;
+  border-radius: 0;
+  transition: background-color var(--fade), color var(--fade), opacity var(--fade), box-shadow var(--fade);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%2324476e' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='14' cy='14' r='6.25'/%3E%3Cpath d='M14 13v4'/%3E%3Ccircle cx='14' cy='10.6' r='.45' fill='%2324476e'/%3E%3C/svg%3E");
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
 #stage {
   position: fixed;
   inset: 0;
@@ -1353,106 +1364,11 @@ button.box:focus-visible {
   mix-blend-mode: multiply;
 }
 #frame {
-  display: none;
   position: absolute;
+  display: none;
   pointer-events: none;
-  box-shadow: 0 0 0 1px rgba(40, 32, 24, 0.6), 0 0 0 100vmax rgba(40, 32, 24, 0.38); /* one sepia-black: the edge, then the dimmed surround */
+  box-shadow: 0 0 0 1px rgba(40, 32, 24, 0.6), 0 0 0 100vmax rgba(40, 32, 24, 0.38);
 }
-/* Only Preview has the frame: the poster, with the live map dimmed sepia around it (keep: the user likes this surround). */
 body.preview #frame {
   display: block;
-}
-
-/* MapLibre's zoom, compass and attribution controls: white with the panel's off-white border and
-   dividers, blue icons and text, and the white hover, like the Export button. */
-#stage .maplibregl-ctrl-top-right .maplibregl-ctrl {
-  margin: var(--gap) var(--gap) 0 0;
-}
-#stage .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib {
-  margin: 0 var(--gap) var(--gap) 0;
-}
-#stage .maplibregl-ctrl-group,
-#stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
-  border: 1px solid var(--muted); /* the panel's off-white */
-  border-radius: var(--radius-menu);
-  background: var(--ink);
-  box-shadow: var(--shadow);
-}
-/* Clip the square buttons' hover fill to the rounded box, so its corners don't poke out. */
-#stage .maplibregl-ctrl-group,
-#stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
-  overflow: hidden;
-}
-#stage .maplibregl-ctrl-group button,
-#stage .maplibregl-ctrl-attrib-button {
-  width: 28px;
-  height: 28px;
-  background-color: transparent;
-  transition: background-color var(--fade), border-color var(--fade), color var(--fade), opacity var(--fade), box-shadow var(--fade); /* as the panel's buttons */
-}
-#stage .maplibregl-ctrl-group button + button {
-  border-top: 1px solid var(--muted);
-}
-#stage .maplibregl-ctrl-group button:not(:disabled):hover,
-#stage .maplibregl-ctrl-attrib-button:hover {
-  background-color: var(--ink-hover);
-}
-/* No MapLibre focus glow, even after a click; the keyboard gets an outline like the panel's. */
-#stage .maplibregl-ctrl-group button:focus,
-#stage .maplibregl-ctrl-attrib-button:focus {
-  box-shadow: none;
-}
-#stage .maplibregl-ctrl-group button:focus-visible,
-#stage .maplibregl-ctrl-attrib-button:focus-visible {
-  outline: 1.5px solid var(--bg);
-  outline-offset: -3px;
-}
-#stage .maplibregl-ctrl button.maplibregl-ctrl-zoom-in .maplibregl-ctrl-icon {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%2324476e' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M9.5 14h9M14 9.5v9'/%3E%3C/svg%3E");
-}
-#stage .maplibregl-ctrl button.maplibregl-ctrl-zoom-out .maplibregl-ctrl-icon {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%2324476e' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M9.5 14h9'/%3E%3C/svg%3E");
-}
-#stage .maplibregl-ctrl button.maplibregl-ctrl-compass .maplibregl-ctrl-icon {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' stroke='%2324476e' stroke-width='1.3' stroke-linejoin='round'%3E%3Cpath d='M14 7l3 7h-6z' fill='%2324476e'/%3E%3Cpath d='M14 21l3-7h-6z' fill='none'/%3E%3C/svg%3E");
-}
-
-/* Closed, the attribution is a single button like the zoom buttons; open, the credit reads in blue. */
-#stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
-  box-sizing: border-box;
-  min-height: 30px;
-  padding: 0 28px 0 0;
-  color: #506c8b; /* --bg at 80% on white */
-  font-size: var(--text-small);
-  line-height: 28px;
-}
-#stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact-show {
-  padding: 0 34px 0 10px;
-}
-/* While it folds open or shut (main.ts), the credit is pinned beside the button at its open size, so
-   the box's moving left edge clips it rather than rewrapping it. */
-#stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact.folding {
-  overflow: hidden;
-  padding: 0 28px 0 0; /* the shut padding, so the box can fold all the way down to the button */
-}
-#stage .maplibregl-ctrl-attrib.folding .maplibregl-ctrl-attrib-inner {
-  position: absolute;
-  top: 0;
-  right: 34px; /* the open padding: the button's 28 px and a gap */
-}
-/* Open, a divider like the zoom buttons' parts the credit from its ⓘ button. */
-#stage .maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-button {
-  border-left-color: var(--muted);
-}
-#stage .maplibregl-ctrl-attrib a {
-  color: var(--bg);
-  font-weight: var(--bold);
-}
-#stage .maplibregl-ctrl-attrib-button {
-  border-left: 1px solid transparent;
-  border-radius: 0;
-  transition: background-color var(--fade), color var(--fade), opacity var(--fade), box-shadow var(--fade); /* the divider comes and goes with the credit, unfaded */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%2324476e' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='14' cy='14' r='6.25'/%3E%3Cpath d='M14 13v4'/%3E%3Ccircle cx='14' cy='10.6' r='.45' fill='%2324476e'/%3E%3C/svg%3E");
-  background-position: center;
-  background-repeat: no-repeat;
 }

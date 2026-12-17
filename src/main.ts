@@ -4,13 +4,13 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import type { FeatureCollection } from 'geojson';
 import { TEMPLATES, applyTemplate, closestTemplate, startSettings, templateColours, templateDefaults } from './templates';
-import { BUNDLED_FONTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, posterSize, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type ExportFormat, type Mode, type PoiGroup, type PosterTextKey, type Settings } from './settings';
+import { BUNDLED_FONTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, posterSize, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type ExportFormat, type Mode, type PosterTextKey, type Settings } from './settings';
 import { effective } from './colors';
 import { buildStyle, EMPTY_FC, FORCE_PATHS, forced, forceDataZoom, forceFloor, ORIGINAL_STYLE_URL, type ForcePath, type StyleExtras } from './style/vintage';
 import { attachPatterns } from './style/patterns';
 import { registerTileProtocols } from './style/tiles';
 import { fitLabels } from './labels/fit';
-import { WaterPreview, type Corners } from './waterlines/render';
+import { WaterPreview } from './waterlines/render';
 import { drawGrain } from './paper';
 import { Panel, el, numberBox, row, selectBox, setPath, type ChangeKind, type Control, type ForceInfo, type Hint, type Section } from './ui';
 import { drawLimits, fillFraction, limitsBounds, placeOnly, projectLimits } from './limits';
@@ -23,7 +23,7 @@ import { families, loadFonts, parseFace, setFaces } from './fonts';
 
 let settings: Settings = loadSettings(startSettings());
 if (!TEMPLATES[settings.template]) settings.template = closestTemplate(settings);
-const S = () => settings;
+const effectiveSettings = () => effective(settings);
 
 const stage = document.getElementById('stage')!;
 const paper = document.getElementById('paper')!;
@@ -31,30 +31,30 @@ const grainCanvas = document.getElementById('grain') as HTMLCanvasElement;
 const frameEl = document.getElementById('frame')!;
 const decorCanvas = document.getElementById('decor') as HTMLCanvasElement;
 const limitsCanvas = document.getElementById('limits') as HTMLCanvasElement;
+const panelEl = document.getElementById('panel')!;
+const panelTop = document.getElementById('panel-top')!;
+const templatesEl = document.getElementById('templates')!;
+const panelScroll = document.getElementById('panel-scroll')!;
+const panelBody = document.getElementById('panel-body')!;
+const panelFoot = document.getElementById('panel-foot')!;
+const showBtn = document.getElementById('show-panel')!;
+const rootCss = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name);
 
-// Fonts: bundled ones plus anything added from Google Fonts (public/fonts/fonts.json).
 let fonts = [...BUNDLED_FONTS];
 try {
-  const list: string[] = await (await fetch('/fonts/fonts.json')).json();
-  fonts = [...new Set([...fonts, ...list])];
+  const added: string[] = await (await fetch('/fonts/fonts.json')).json();
+  fonts = [...new Set([...fonts, ...added])];
 } catch {}
-// Labels are rendered from these web fonts, so they must be ready before the map draws.
 await loadFonts(fonts);
-setFaces(fonts); // label Bold and Italic pick among these faces
+setFaces(fonts);
 
-// Settings with the global colour adjustments baked in; everything visual reads this.
-const E = () => effective(settings);
-
-// Point labels are redrawn from these computed copies (labels/fit.ts); the water raster comes from WaterPreview.
-let fitted: FeatureCollection = EMPTY_FC;
+let fittedLabels: FeatureCollection = EMPTY_FC;
 let waterImage: StyleExtras['water'];
 
-const currentStyle = () => (settings.mode === 'original' ? ORIGINAL_STYLE_URL : buildStyle(E(), { labels: { mode: 'ghost', data: fitted }, water: waterImage }));
+const currentStyle = () => (settings.mode === 'original' ? ORIGINAL_STYLE_URL : buildStyle(effectiveSettings(), { labels: { mode: 'ghost', data: fittedLabels }, water: waterImage }));
 
-// MapLibre v6 resolves its worker relative to its own module, which Vite's dep pre-bundling breaks.
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
 registerTileProtocols();
-
 const map = new maplibregl.Map({
   container: 'map',
   style: currentStyle(),
@@ -69,79 +69,82 @@ const map = new maplibregl.Map({
 attachPatterns(map);
 if (import.meta.env.DEV) Object.assign(window, { __map: map });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), 'top-right');
-// The credit starts closed, as just its ⓘ button. MapLibre opens it once the credit text loads (and closes it
-// only on the first drag), so close it the first time it opens; the button still opens it.
-const attrib = map.getContainer().querySelector<HTMLElement>('.maplibregl-ctrl-attrib');
-if (attrib) {
-  const shut = new MutationObserver(() => {
-    if (!attrib.classList.contains('maplibregl-compact-show')) return;
-    attrib.classList.remove('maplibregl-compact-show');
-    shut.disconnect();
+setUpAttributionFold();
+map.touchPitch.disable();
+map.dragRotate.disable();
+
+function setUpAttributionFold() {
+  const attribution = map.getContainer().querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
+  if (!attribution) return;
+  const openClass = 'maplibregl-compact-show';
+  const closeOnFirstOpen = new MutationObserver(() => {
+    if (!attribution.classList.contains(openClass)) return;
+    attribution.classList.remove(openClass);
+    closeOnFirstOpen.disconnect();
   });
-  shut.observe(attrib, { attributes: true, attributeFilter: ['class'] });
-  // Its button folds the credit open out of the button and shut back into it, like the panel: the box grows or
-  // shrinks from its left edge, the credit stays put beside the button and is clipped, and it fades in or out.
-  const details = attrib as HTMLDetailsElement;
-  const inner = attrib.querySelector<HTMLElement>('.maplibregl-ctrl-attrib-inner')!;
-  const rootStyle = getComputedStyle(document.documentElement);
-  const fold = { duration: parseFloat(rootStyle.getPropertyValue('--fold')) * 1000, easing: rootStyle.getPropertyValue('--move-ease').trim(), fill: 'forwards' as const };
-  const setShown = (show: boolean) => {
-    attrib.classList.toggle('maplibregl-compact-show', show);
-    details.open = show;
-    return [`${attrib.offsetWidth}px`, `${attrib.offsetHeight}px`];
+  closeOnFirstOpen.observe(attribution, { attributes: true, attributeFilter: ['class'] });
+  const credit = attribution.querySelector<HTMLElement>('.maplibregl-ctrl-attrib-inner')!;
+  const timing = { duration: parseFloat(rootCss('--fold')) * 1000, easing: rootCss('--move-ease').trim(), fill: 'forwards' as const };
+  const size = () => [`${attribution.offsetWidth}px`, `${attribution.offsetHeight}px`];
+  const setOpen = (open: boolean) => {
+    attribution.classList.toggle(openClass, open);
+    attribution.open = open;
+    return size();
   };
   let folding: Animation[] = [];
-  attrib.addEventListener('click', (e) => {
-    if (!(e.target as Element).closest('.maplibregl-ctrl-attrib-button') || !attrib.classList.contains('maplibregl-compact')) return;
-    e.preventDefault(); // stands in for the summary's own toggle and MapLibre's
+  attribution.addEventListener('click', (e) => {
+    if (!(e.target as Element).closest('.maplibregl-ctrl-attrib-button') || !attribution.classList.contains('maplibregl-compact')) return;
+    e.preventDefault();
     e.stopPropagation();
-    const opening = !attrib.classList.contains('maplibregl-compact-show');
-    // Start from wherever it is, even part-way through a fold the other way.
-    const from = [`${attrib.offsetWidth}px`, `${attrib.offsetHeight}px`];
-    const fromOpacity = attrib.classList.contains('folding') ? getComputedStyle(inner).opacity : opening ? '0' : '1';
+    const opening = !attribution.classList.contains(openClass);
+    const from = size();
+    const fromOpacity = attribution.classList.contains('folding') ? getComputedStyle(credit).opacity : opening ? '0' : '1';
     folding.forEach((a) => a.cancel());
-    attrib.classList.remove('folding');
-    inner.style.width = '';
-    const shutSize = setShown(false);
-    const openSize = setShown(true); // the fold runs in the open state, whichever way it goes
+    attribution.classList.remove('folding');
+    credit.style.width = '';
+    const shutSize = setOpen(false);
+    const openSize = setOpen(true);
     const to = opening ? openSize : shutSize;
-    inner.style.width = `${inner.getBoundingClientRect().width}px`; // unrounded, or the last word wraps
-    attrib.classList.add('folding');
-    const box = attrib.animate({ width: [from[0], to[0]], height: [from[1], to[1]] }, fold);
-    folding = [box, inner.animate({ opacity: [fromOpacity, opening ? '1' : '0'] }, fold)];
+    const unroundedWidth = credit.getBoundingClientRect().width;
+    credit.style.width = `${unroundedWidth}px`;
+    attribution.classList.add('folding');
+    const box = attribution.animate({ width: [from[0], to[0]], height: [from[1], to[1]] }, timing);
+    folding = [box, credit.animate({ opacity: [fromOpacity, opening ? '1' : '0'] }, timing)];
     box.onfinish = () => {
-      if (folding[0] !== box) return; // a later click has taken over
-      attrib.classList.remove('folding');
-      inner.style.width = '';
-      if (!opening) setShown(false);
+      if (folding[0] !== box) return;
+      attribution.classList.remove('folding');
+      credit.style.width = '';
+      if (!opening) setOpen(false);
       folding.forEach((a) => a.cancel());
       folding = [];
     };
   }, true);
 }
-map.touchPitch.disable();
-map.dragRotate.disable();
 
-// --- poster frame ---------------------------------------------------------
-// The map runs under the floating panel; the poster is centred in the space to its right,
-// and stays there while the panel is hidden so the framing never jumps.
-const cssPx = (name: string) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
-const GAP = cssPx('--gap');
-const DEFAULT_PANEL_W = cssPx('--panel-w'); // styles.css; the panel's right edge can be dragged wider or narrower
-let panelEdge = GAP + DEFAULT_PANEL_W; // the panel's left offset plus its width
-// On a narrow screen, too little room is left beside the panel: centre on the whole stage instead.
-const panelInset = () => (stage.clientWidth - panelEdge < 320 ? 0 : panelEdge);
+const GAP = parseFloat(rootCss('--gap'));
+const DEFAULT_PANEL_W = parseFloat(rootCss('--panel-w'));
+const MIN_ROOM_BESIDE_PANEL = 320;
+let panelEdge = GAP + DEFAULT_PANEL_W;
+const panelInset = () => (stage.clientWidth - panelEdge < MIN_ROOM_BESIDE_PANEL ? 0 : panelEdge);
 const posterNow = () => {
-  const off = panelInset();
-  const l = posterLayout(settings, stage.clientWidth - off, stage.clientHeight);
-  return { ...l, map: { ...l.map, x: l.map.x + off }, poster: { ...l.poster, x: l.poster.x + off } };
+  const inset = panelInset();
+  const l = posterLayout(settings, stage.clientWidth - inset, stage.clientHeight);
+  return { ...l, map: { ...l.map, x: l.map.x + inset }, poster: { ...l.poster, x: l.poster.x + inset } };
 };
 const frameRect = () => posterNow().map;
+const centreOf = (r: Rect): [number, number] => [r.x + r.width / 2, r.y + r.height / 2];
+const scaleRect = (r: Rect, q: number): Rect => ({ x: r.x * q, y: r.y * q, width: r.width * q, height: r.height * q });
+
+function sizeCanvas(canvas: HTMLCanvasElement, w: number, h: number, q: number) {
+  canvas.width = Math.round(w * q);
+  canvas.height = Math.round(h * q);
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+}
 
 function layoutFrame() {
-  const { poster, map } = posterNow();
-  // Only Preview shows the frame (styles.css), around the whole poster; Original and Styled show the map unframed.
-  const f = settings.mode === 'preview' ? poster : map;
+  const layout = posterNow();
+  const f = settings.mode === 'preview' ? layout.poster : layout.map;
   Object.assign(frameEl.style, {
     left: `${f.x}px`,
     top: `${f.y}px`,
@@ -156,56 +159,40 @@ function drawPreviewGrain() {
   if (original) return;
   const q = settings.previewQuality;
   const w = stage.clientWidth, h = stage.clientHeight;
-  grainCanvas.width = Math.round(w * q);
-  grainCanvas.height = Math.round(h * q);
-  grainCanvas.style.width = `${w}px`;
-  grainCanvas.style.height = `${h}px`;
+  sizeCanvas(grainCanvas, w, h, q);
   const ctx = grainCanvas.getContext('2d')!;
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, grainCanvas.width, grainCanvas.height);
   const { poster, map: m } = posterNow();
   drawGrain(ctx, grainCanvas.width, grainCanvas.height, q, settings, [-poster.x, -poster.y]);
-  // In Preview the grain covers only the map, as in the export (margins stay flat).
   grainCanvas.style.clipPath = settings.mode === 'preview' ? `inset(${m.y}px ${w - m.x - m.width}px ${h - m.y - m.height}px ${m.x}px)` : '';
 }
 
-// Margins, border, title and footer over the map in Preview (the export uses the same drawDecor).
-let decorGen = 0;
+let decorGeneration = 0;
 async function drawPreviewDecor() {
-  const gen = ++decorGen;
+  const generation = ++decorGeneration;
   const q = settings.previewQuality;
   const w = stage.clientWidth, h = stage.clientHeight;
   const c = document.createElement('canvas');
   c.width = Math.round(w * q);
   c.height = Math.round(h * q);
   if (settings.mode === 'preview') {
-    const { poster, map, pxPerInch } = posterNow();
-    const scale = (r: Rect) => ({ x: r.x * q, y: r.y * q, width: r.width * q, height: r.height * q });
-    await drawDecor(c.getContext('2d')!, E(), scale(poster), scale(map), pxPerInch * q);
+    const layout = posterNow();
+    await drawDecor(c.getContext('2d')!, effectiveSettings(), scaleRect(layout.poster, q), scaleRect(layout.map, q), layout.pxPerInch * q);
   }
-  if (gen !== decorGen) return;
-  decorCanvas.width = c.width;
-  decorCanvas.height = c.height;
-  decorCanvas.style.width = `${w}px`;
-  decorCanvas.style.height = `${h}px`;
+  if (generation !== decorGeneration) return;
+  sizeCanvas(decorCanvas, w, h, q);
   decorCanvas.getContext('2d')!.drawImage(c, 0, 0);
 }
 
-// Place only: in Preview everything past the searched place's limits is painted over (limits.ts), every frame
-// the map draws, so the edge follows it while it moves. `look` is E() as of the last change.
-let look = E();
+let appliedLook = effectiveSettings();
 function drawPreviewLimits() {
   const on = settings.mode === 'preview' && placeOnly(settings);
   limitsCanvas.style.display = on ? '' : 'none';
   if (!on) return;
   const q = settings.previewQuality;
   const w = Math.round(stage.clientWidth * q), h = Math.round(stage.clientHeight * q);
-  if (limitsCanvas.width !== w || limitsCanvas.height !== h) {
-    limitsCanvas.width = w;
-    limitsCanvas.height = h;
-    limitsCanvas.style.width = `${stage.clientWidth}px`;
-    limitsCanvas.style.height = `${stage.clientHeight}px`;
-  }
+  if (limitsCanvas.width !== w || limitsCanvas.height !== h) sizeCanvas(limitsCanvas, stage.clientWidth, stage.clientHeight, q);
   const ctx = limitsCanvas.getContext('2d')!;
   ctx.clearRect(0, 0, w, h);
   const { map: m, pxPerInch } = posterNow();
@@ -213,85 +200,123 @@ function drawPreviewLimits() {
     const p = map.project(at);
     return [p.x * q, p.y * q];
   });
-  drawLimits(ctx, rings, { x: m.x * q, y: m.y * q, width: m.width * q, height: m.height * q }, look, { pt: (pxPerInch * q) / 72, css: q });
+  drawLimits(ctx, rings, scaleRect(m, q), appliedLook, { pt: (pxPerInch * q) / 72, css: q });
 }
-map.on('render', drawPreviewLimits);
 
-/** Place only: fits the limits into the map area, Fit padding clear of its edges. False when there are no limits. */
+const FLIGHT_MS = 1400;
+const REFITS_PLACE = /^(export\.(width|height|rotate)|poster\.margins\.|target\.(placeOnly|fitPadding)$)/;
+
 function fitPlace(animate = false) {
   if (!placeOnly(settings)) return false;
   const f = frameRect();
   const k = settings.target.fitPadding / 100;
   const px = f.width * k, py = f.height * k;
-  // As in search.ts, the padding confines the fit to the frame rather than the whole stage.
   const padding = { top: f.y + py, left: f.x + px, bottom: stage.clientHeight - f.y - f.height + py, right: stage.clientWidth - f.x - f.width + px };
   const cam = map.cameraForBounds(limitsBounds(settings.target.limits), { padding, bearing: 0 });
   if (!cam) return false;
-  if (animate) map.flyTo({ ...cam, duration: 1400 });
+  if (animate) map.flyTo({ ...cam, duration: FLIGHT_MS });
   else map.jumpTo(cam);
   return true;
 }
-// Changes that move or resize the map area, after which Place only fits the limits to it again.
-const REFIT = /^(export\.(width|height|rotate)|poster\.margins\.|target\.(placeOnly|fitPadding)$)/;
 
-// --- water ----------------------------------------------------------------
-// isStyleLoaded() also waits for tiles, so the layer list is what tells us the style itself is ready.
+function showTarget(zoom?: number) {
+  const t = settings.target;
+  if (!t.at) return;
+  const f = frameRect();
+  const [cx, cy] = centreOf(f);
+  const fx = cx - stage.clientWidth / 2, fy = cy - stage.clientHeight / 2;
+  const offset: [number, number] = t.offset ? [fx + (t.right / 100) * (f.width / 2), fy + (-t.up / 100) * (f.height / 2)] : [fx, fy];
+  if (zoom === undefined) map.easeTo({ center: t.at, offset, duration: 0 });
+  else map.flyTo({ center: t.at, zoom, offset, bearing: map.getBearing(), duration: FLIGHT_MS });
+}
+
 function syncWater() {
   if (!waterImage || settings.mode === 'original' || !map.getLayer('waterway')) return;
-  const src = map.getSource('waterlines') as maplibregl.ImageSource | undefined;
-  if (src) src.updateImage(waterImage);
+  const source = map.getSource<maplibregl.ImageSource>('waterlines');
+  if (source) source.updateImage(waterImage);
   else {
     map.addSource('waterlines', { type: 'image', ...waterImage });
     map.addLayer({ id: 'waterlines', type: 'raster', source: 'waterlines', paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } }, 'waterway');
   }
 }
-map.on('style.load', syncWater);
 
+let labelFitPending = false;
+function requestLabelFit() {
+  labelFitPending = true;
+  map.triggerRepaint();
+}
+async function fitPendingLabels() {
+  if (!labelFitPending || settings.mode === 'original') return;
+  labelFitPending = false;
+  const preview = settings.mode === 'preview';
+  const area = preview ? frameRect() : { x: 0, y: 0, width: stage.clientWidth, height: stage.clientHeight };
+  fittedLabels = await fitLabels(map, area, effectiveSettings(), preview);
+  map.getSource<maplibregl.GeoJSONSource>('fitted')?.setData(fittedLabels);
+}
+
+function relayout() {
+  map.resize();
+  layoutFrame();
+  drawPreviewGrain();
+  drawPreviewDecor();
+  requestLabelFit();
+}
+
+map.on('render', drawPreviewLimits);
+map.on('style.load', syncWater);
 const water = new WaterPreview(
   map,
-  E,
+  effectiveSettings,
   () => {
     const f = frameRect();
     return [f.x, f.y];
   },
-  (url: string, coordinates: Corners) => {
+  (url, coordinates) => {
     waterImage = { url, coordinates };
     syncWater();
   },
 );
+map.on('idle', fitPendingLabels);
+map.on('zoomend', () => {
+  if (enforceForceFloors()) apply('style');
+  panel.refresh();
+});
+map.on('moveend', () => {
+  const c = map.getCenter();
+  settings.view = { center: [+c.lng.toFixed(5), +c.lat.toFixed(5)], zoom: +map.getZoom().toFixed(3), bearing: map.getBearing() };
+  persist();
+  requestLabelFit();
+});
+new ResizeObserver(relayout).observe(stage);
 
-// --- settings changes -----------------------------------------------------
 let saveTimer = 0;
 function persist() {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => saveSettings(settings), 300);
 }
 
-let styleTimer = 0;
+let styleFrame = 0;
 function applyStyle(full = false) {
-  cancelAnimationFrame(styleTimer);
-  styleTimer = requestAnimationFrame(() => {
+  cancelAnimationFrame(styleFrame);
+  styleFrame = requestAnimationFrame(() => {
     if (settings.mode === 'original' && !full) return;
     map.setStyle(currentStyle(), { diff: !full });
   });
 }
 
-const searchedSyncs: (() => void)[] = [];
-
-function apply(kind: ChangeKind | 'all' | 'init') {
-  const is = (...kinds: (ChangeKind | 'all' | 'init')[]) => kinds.includes(kind);
+type ApplyKind = ChangeKind | 'all' | 'init';
+function apply(kind: ApplyKind) {
+  const is = (...kinds: ApplyKind[]) => kinds.includes(kind);
   if (is('style', 'all', 'init')) enforceForceFloors();
-  searchedSyncs.forEach((f) => f());
-  if (is('palette', 'all', 'init')) paper.style.background = E().palette.paper;
+  for (const sync of searchedSyncs) sync();
+  if (is('palette', 'all', 'init')) paper.style.background = effectiveSettings().palette.paper;
   if (is('style', 'palette')) applyStyle();
   if (is('mode', 'quality', 'all')) {
-    // Full rebuild: switches style, and regenerates fill patterns at the new pixel ratio.
     if (map.getPixelRatio() !== settings.previewQuality) map.setPixelRatio(settings.previewQuality);
     applyStyle(true);
   }
   if (is('mode', 'quality', 'all', 'init')) syncModeUI();
   if (is('target')) showTarget();
-  // The water's wobble noise is anchored to the map area, so frame changes re-engrave too.
   if (is('mask', 'all')) water.update(true);
   else if (is('water', 'palette', 'mode', 'quality', 'frame')) water.update(false);
   if (is('grain', 'frame', 'mode', 'quality', 'all', 'init')) drawPreviewGrain();
@@ -300,53 +325,30 @@ function apply(kind: ChangeKind | 'all' | 'init') {
     updateExportInfo();
   }
   if (!is('water', 'mask', 'grain', 'none')) drawPreviewDecor();
-  if (is('style', 'palette', 'mode', 'quality', 'frame', 'all')) requestFit();
-  look = E();
+  if (is('style', 'palette', 'mode', 'quality', 'frame', 'all')) requestLabelFit();
+  appliedLook = effectiveSettings();
   drawPreviewLimits();
   if (kind !== 'init') persist();
 }
 
-// --- computed labels ------------------------------------------------------
-// Runs on the next 'idle' after a move or style change; the flag stops setData's own idle from looping.
-let fitPending = false;
-function requestFit() {
-  fitPending = true;
-  map.triggerRepaint();
+function setSettings(next: Partial<Settings>) {
+  const known = !!TEMPLATES[next.template ?? ''];
+  settings = withDefaults(next);
+  if (!known) settings.template = closestTemplate(settings);
+  panel.refresh();
+  syncTemplates();
+  map.jumpTo({ center: settings.view.center, zoom: settings.view.zoom, bearing: settings.view.bearing });
+  apply('all');
 }
-map.on('idle', async () => {
-  if (!fitPending || settings.mode === 'original') return;
-  fitPending = false;
-  const preview = settings.mode === 'preview';
-  const area = preview ? frameRect() : { x: 0, y: 0, width: stage.clientWidth, height: stage.clientHeight };
-  fitted = await fitLabels(map, area, E(), preview);
-  (map.getSource('fitted') as maplibregl.GeoJSONSource | undefined)?.setData(fitted);
-});
-map.on('zoomend', () => {
-  if (enforceForceFloors()) apply('style');
-  panel.refresh(); // Force show notes say how near the map is to their limit
-});
-map.on('moveend', () => {
-  const c = map.getCenter();
-  settings.view = { center: [+c.lng.toFixed(5), +c.lat.toFixed(5)], zoom: +map.getZoom().toFixed(3), bearing: map.getBearing() };
-  persist();
-  requestFit();
-});
 
-function relayout() {
-  map.resize();
-  layoutFrame();
-  drawPreviewGrain();
-  drawPreviewDecor();
-  requestFit();
-}
-new ResizeObserver(relayout).observe(stage);
-
-// --- panel width: drag the panel's right edge; double-click it, or reload, for the default ---------
 const PANEL_MIN = 240;
-const panelMax = () => Math.max(PANEL_MIN, Math.min(560, window.innerWidth / 2));
+const PANEL_MAX = 560;
+const LEGACY_PANEL_WIDTH_KEY = 'map-art:panel-width';
+const panelMax = () => Math.max(PANEL_MIN, Math.min(PANEL_MAX, window.innerWidth / 2));
+const panelWidth = () => panelEdge - GAP;
 const panelResize = el('div', { class: 'panel-resize', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Panel width', tabindex: '0', title: 'Drag to resize. Double-click for the default width.' });
 let relayoutQueued = false;
-let appliedInset: number | null = null; // the frame's inset as last laid out; null until the first layout
+let appliedInset: number | null = null;
 function setPanelWidth(w: number) {
   const width = Math.round(Math.min(panelMax(), Math.max(PANEL_MIN, w)));
   document.documentElement.style.setProperty('--panel-w', `${width}px`);
@@ -354,29 +356,26 @@ function setPanelWidth(w: number) {
   panelResize.setAttribute('aria-valuenow', String(width));
   panelResize.setAttribute('aria-valuemin', String(PANEL_MIN));
   panelResize.setAttribute('aria-valuemax', String(Math.round(panelMax())));
-  // The frame re-centres beside the panel, once per frame while dragging.
-  if (!relayoutQueued) {
-    relayoutQueued = true;
-    requestAnimationFrame(() => {
-      relayoutQueued = false;
-      relayout();
-      // The frame's centre moves by half the change in inset; pan the map with it so the same place stays framed.
-      const inset = panelInset();
-      if (appliedInset !== null && inset !== appliedInset) map.panBy([(appliedInset - inset) / 2, 0], { animate: false });
-      appliedInset = inset;
-    });
-  }
+  if (relayoutQueued) return;
+  relayoutQueued = true;
+  requestAnimationFrame(() => {
+    relayoutQueued = false;
+    relayout();
+    const inset = panelInset();
+    if (appliedInset !== null && inset !== appliedInset) map.panBy([(appliedInset - inset) / 2, 0], { animate: false });
+    appliedInset = inset;
+  });
 }
-document.getElementById('panel')!.append(panelResize);
-localStorage.removeItem('map-art:panel-width'); // widths were once remembered; each load now starts at the default
+panelEl.append(panelResize);
+localStorage.removeItem(LEGACY_PANEL_WIDTH_KEY);
 setPanelWidth(DEFAULT_PANEL_W);
 panelResize.onpointerdown = (e) => {
   if (e.button !== 0) return;
   e.preventDefault();
   panelResize.setPointerCapture(e.pointerId);
   document.body.classList.add('resizing-panel');
-  const grab = e.clientX - panelEdge; // keep the pointer where it took hold of the edge
-  panelResize.onpointermove = (m) => setPanelWidth(m.clientX - grab - GAP);
+  const grabOffset = e.clientX - panelEdge;
+  panelResize.onpointermove = (m) => setPanelWidth(m.clientX - grabOffset - GAP);
   panelResize.onpointerup = panelResize.onpointercancel = () => {
     panelResize.onpointermove = panelResize.onpointerup = panelResize.onpointercancel = null;
     document.body.classList.remove('resizing-panel');
@@ -385,7 +384,7 @@ panelResize.onpointerdown = (e) => {
 panelResize.ondblclick = () => setPanelWidth(DEFAULT_PANEL_W);
 panelResize.onkeydown = (e) => {
   const step = e.shiftKey ? 40 : 10;
-  const w = panelEdge - GAP;
+  const w = panelWidth();
   if (e.key === 'ArrowLeft') setPanelWidth(w - step);
   else if (e.key === 'ArrowRight') setPanelWidth(w + step);
   else if (e.key === 'Home') setPanelWidth(PANEL_MIN);
@@ -393,69 +392,45 @@ panelResize.onkeydown = (e) => {
   else return;
   e.preventDefault();
 };
-window.addEventListener('resize', () => setPanelWidth(panelEdge - GAP));
+window.addEventListener('resize', () => setPanelWidth(panelWidth()));
 
-// The panel's scrollbar runs over the edge's dots, so they hide while it shows: always, when the system
-// draws scrollbars that take room and the panel overflows; otherwise (overlay scrollbars) while it scrolls.
-{
-  const scroller = document.getElementById('panel-scroll')!;
-  let scrolling = false;
-  let scrollTimer = 0;
-  const update = () => panelResize.classList.toggle('scrollbar-shown', scrolling || scroller.offsetWidth > scroller.clientWidth);
-  scroller.addEventListener('scroll', () => {
-    scrolling = true;
-    clearTimeout(scrollTimer);
-    scrollTimer = window.setTimeout(() => { scrolling = false; update(); }, 1000); // overlay scrollbars fade about a second after scrolling stops
-    update();
-  }, { passive: true });
-  new ResizeObserver(update).observe(scroller); // a classic scrollbar coming or going changes its content box
-  update();
-}
+const OVERLAY_SCROLLBAR_FADE_MS = 1000;
+let panelScrolling = false;
+let panelScrollTimer = 0;
+const syncScrollbarShown = () => panelResize.classList.toggle('scrollbar-shown', panelScrolling || panelScroll.offsetWidth > panelScroll.clientWidth);
+panelScroll.addEventListener('scroll', () => {
+  panelScrolling = true;
+  clearTimeout(panelScrollTimer);
+  panelScrollTimer = window.setTimeout(() => {
+    panelScrolling = false;
+    syncScrollbarShown();
+  }, OVERLAY_SCROLLBAR_FADE_MS);
+  syncScrollbarShown();
+}, { passive: true });
+new ResizeObserver(syncScrollbarShown).observe(panelScroll);
+syncScrollbarShown();
 
-
-// --- top of the panel: hide button, search, view mode -------------------------
-// Puts the searched place at the frame centre, or offset toward the edges if enabled.
-function showTarget(zoom?: number) {
-  const t = settings.target;
-  if (!t.at) return;
-  const m = frameRect();
-  const c = posterNow().map;
-  // Offsets are measured from the frame's centre; the frame sits right of the panel, not at the stage centre.
-  const fx = c.x + c.width / 2 - stage.clientWidth / 2, fy = c.y + c.height / 2 - stage.clientHeight / 2;
-  const offset: [number, number] = t.offset ? [fx + (t.right / 100) * (m.width / 2), fy + (-t.up / 100) * (m.height / 2)] : [fx, fy];
-  if (zoom === undefined) map.easeTo({ center: t.at, offset, duration: 0 });
-  else map.flyTo({ center: t.at, zoom, offset, bearing: map.getBearing(), duration: 1400 });
-}
-
-const top = document.getElementById('panel-top')!;
-const hideBtn = el('button', { type: 'button', class: 'hide-panel', 'aria-label': 'Hide panel', title: 'Hide panel' }, materialIcon(MATERIAL.map, 16)) as HTMLButtonElement;
-const showBtn = document.getElementById('show-panel') as HTMLButtonElement;
+const hideBtn = el('button', { type: 'button', class: 'hide-panel', 'aria-label': 'Hide panel', title: 'Hide panel' }, materialIcon(MATERIAL.map, 16));
 showBtn.append(materialIcon(MATERIAL.map, 16));
-
-// The panel folds up into the show tile (styles.css); the tile, and focus, take over once it has.
-const panelEl = document.getElementById('panel') as HTMLElement;
-// The hide and show buttons stand in for one button, but the browser moves :hover to the one taking over only
-// a frame after they swap, when the fold is already over: it showed plain, then faded its hover in afresh.
-// Clicked under the pointer, the button taking over holds the hover look until the pointer really leaves it.
-let held: HTMLElement | null = null;
-function release(e?: PointerEvent) {
-  if (!held) return;
+let hoverHeld: HTMLElement | null = null;
+function releaseHover(e?: PointerEvent) {
+  if (!hoverHeld) return;
   if (e) {
-    const r = held.getBoundingClientRect();
+    const r = hoverHeld.getBoundingClientRect();
     if (e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom) return;
   }
-  held.classList.remove('held');
-  held = null;
-  document.removeEventListener('pointermove', release);
+  hoverHeld.classList.remove('held');
+  hoverHeld = null;
+  document.removeEventListener('pointermove', releaseHover);
 }
 function setCollapsed(collapsed: boolean) {
   const from = collapsed ? hideBtn : showBtn, to = collapsed ? showBtn : hideBtn;
-  const hovered = from.matches(':hover') || from === held;
-  release();
+  const hovered = from.matches(':hover') || from === hoverHeld;
+  releaseHover();
   if (hovered) {
-    held = to;
+    hoverHeld = to;
     to.classList.add('held');
-    document.addEventListener('pointermove', release);
+    document.addEventListener('pointermove', releaseHover);
   }
   document.body.classList.add('panel-folding');
   document.body.classList.toggle('collapsed', collapsed);
@@ -469,7 +444,7 @@ panelEl.addEventListener('transitionend', (e) => {
   if (e.target !== panelEl || e.propertyName !== 'width') return;
   document.body.classList.remove('panel-folding');
   if (!document.body.classList.contains('collapsed')) return;
-  panelEl.inert = true; // only now, so the hide button keeps its hover look while the panel folds
+  panelEl.inert = true;
   showBtn.focus();
 });
 showBtn.inert = true;
@@ -490,17 +465,16 @@ const MODES: [Mode, string, string][] = [
   ['vintage', 'Styled', 'Your style on the full live map'],
   ['preview', 'Preview', 'Exactly what will be exported. Only the poster, with labels fitted inside the frame'],
 ];
-const modeButtons = MODES.map(([m, label, title]) => {
-  const b = el('button', { type: 'button', title, 'aria-pressed': 'false' }, label) as HTMLButtonElement;
+const modeButtons = MODES.map(([mode, label, title]) => {
+  const b = el('button', { type: 'button', title, 'aria-pressed': 'false' }, label);
   b.onclick = () => {
-    if (settings.mode === m) return;
-    settings.mode = m;
+    if (settings.mode === mode) return;
+    settings.mode = mode;
     apply('mode');
   };
   return b;
 });
-
-top.append(el('div', { class: 'top-row' }, hideBtn, el('div', { class: 'searchbox' }, search)), el('div', { class: 'segmented', role: 'group', 'aria-label': 'View mode' }, ...modeButtons));
+panelTop.append(el('div', { class: 'top-row' }, hideBtn, el('div', { class: 'searchbox' }, search)), el('div', { class: 'segmented', role: 'group', 'aria-label': 'View mode' }, ...modeButtons));
 
 function syncModeUI() {
   modeButtons.forEach((b, i) => {
@@ -508,169 +482,132 @@ function syncModeUI() {
     b.classList.toggle('active', on);
     b.setAttribute('aria-pressed', String(on));
   });
-  // Original ignores every setting, so they, the templates, Save and Export are all off.
   const original = settings.mode === 'original';
   document.body.classList.toggle('original', original);
-  for (const id of ['panel-scroll', 'panel-foot']) (document.getElementById(id) as HTMLElement).inert = original;
+  panelScroll.inert = original;
+  panelFoot.inert = original;
   document.body.classList.toggle('preview', settings.mode === 'preview');
   updateExportInfo();
 }
 
-// --- templates ----------------------------------------------------------------
-const tplButtons = Object.entries(TEMPLATES).map(([name, t]) => {
+const TEMPLATE_NAMES = Object.keys(TEMPLATES);
+const templateButtons = TEMPLATE_NAMES.map((name) => {
   const c = templateColours(name);
   const b = el(
     'button',
-    { type: 'button', class: 'tpl', title: t.description, 'aria-pressed': 'false' },
+    { type: 'button', class: 'tpl', title: TEMPLATES[name].description, 'aria-pressed': 'false' },
     el('span', { class: 'tpl-swatch', style: `background:linear-gradient(135deg, ${c.paper} 0 55%, ${c.water} 55% 100%);box-shadow:inset 0 0 0 1px ${c.ink}` }),
     el('span', { class: 'tpl-name' }, name),
-  ) as HTMLButtonElement;
-  // Re-picking the current template does nothing; "Reset all settings" in the Save menu returns to it.
+  );
   b.onclick = () => settings.template !== name && setSettings(applyTemplate(settings, name));
   return b;
 });
-document.getElementById('templates')!.append(el('h2', { class: 'panel-group' }, 'Template'), el('div', { class: 'tpl-grid' }, ...tplButtons));
-const syncTemplates = () => tplButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(Object.keys(TEMPLATES)[i] === settings.template)));
+templatesEl.append(el('h2', { class: 'panel-group' }, 'Template'), el('div', { class: 'tpl-grid' }, ...templateButtons));
+const syncTemplates = () => templateButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(TEMPLATE_NAMES[i] === settings.template)));
 
-// --- foot: Import, then Save and Export, each with a menu ----------------------------------
 type MenuItem = { label: string; checked?: boolean; disabled?: boolean; run: () => void } | 'sep';
 
-let openMenu: (() => void) | null = null;
-document.addEventListener('pointerdown', (e) => openMenu && !(e.target as Element).closest('.split') && openMenu());
+let closeOpenMenu: (() => void) | null = null;
+document.addEventListener('pointerdown', (e) => closeOpenMenu && !(e.target as Element).closest('.split') && closeOpenMenu());
 
-/** A button with a caret that opens a small menu above it. */
-function split(primary: boolean, caretLabel: string, items: () => MenuItem[]) {
-  const main = el('button', { type: 'button', class: 'split-main' }) as HTMLButtonElement;
-  const caret = el('button', { type: 'button', class: 'split-caret', 'aria-label': caretLabel, title: caretLabel, 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon(ICONS.up)) as HTMLButtonElement;
+function split(label: string, primary: boolean, caretLabel: string, items: () => MenuItem[]) {
+  const main = el('button', { type: 'button', class: 'split-main' }, label);
+  const caret = el('button', { type: 'button', class: 'split-caret', 'aria-label': caretLabel, title: caretLabel, 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon(ICONS.up));
   const list = el('div', { class: 'menu', role: 'menu' });
-  let isOpen = false;
   const wrap = el('div', { class: primary ? 'split primary' : 'split' }, main, caret, list);
-  // The menu fades in and out with the .open class; closed, it is hidden from clicks and focus.
+  let isOpen = false;
   const close = (focus = false) => {
     isOpen = false;
     list.classList.remove('open');
     caret.setAttribute('aria-expanded', 'false');
-    openMenu = null;
+    closeOpenMenu = null;
     if (focus) caret.focus();
+  };
+  const entry = (item: MenuItem) => {
+    if (item === 'sep') return el('div', { class: 'menu-sep', role: 'separator' });
+    const radio = item.checked !== undefined;
+    const b = el('button', { type: 'button', role: radio ? 'menuitemradio' : 'menuitem', class: 'menu-item', 'aria-checked': radio ? String(item.checked) : undefined }, el('span', {}, item.label), el('span', { class: 'menu-tick' }, ...(item.checked ? [icon(ICONS.check)] : [])));
+    b.disabled = !!item.disabled;
+    b.onclick = () => {
+      close(true);
+      item.run();
+    };
+    return b;
   };
   caret.onclick = () => {
     if (isOpen) return close();
-    openMenu?.();
-    list.replaceChildren(
-      ...items().map((it) => {
-        if (it === 'sep') return el('div', { class: 'menu-sep', role: 'separator' });
-        const b = el('button', { type: 'button', role: it.checked === undefined ? 'menuitem' : 'menuitemradio', class: 'menu-item', 'aria-checked': it.checked === undefined ? undefined : String(it.checked) }, el('span', {}, it.label), el('span', { class: 'menu-tick' }, ...(it.checked ? [icon(ICONS.check)] : []))) as HTMLButtonElement;
-        b.disabled = !!it.disabled;
-        b.onclick = () => {
-          close(true);
-          it.run();
-        };
-        return b;
-      }),
-    );
+    closeOpenMenu?.();
+    list.replaceChildren(...items().map(entry));
     isOpen = true;
     list.classList.add('open');
     caret.setAttribute('aria-expanded', 'true');
-    openMenu = () => close();
-    (list.querySelector('button:not(:disabled)') as HTMLButtonElement | null)?.focus();
+    closeOpenMenu = () => close();
+    list.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
   };
   list.onkeydown = (e) => {
-    const btns = [...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-    const i = btns.indexOf(document.activeElement as HTMLButtonElement);
+    const buttons = [...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === 'Escape') close(true);
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      btns[(i + (e.key === 'ArrowDown' ? 1 : btns.length - 1)) % btns.length]?.focus();
+      buttons[(i + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
     }
   };
   return { wrap, main };
 }
 
 const footStatus = el('div', { class: 'foot-status', role: 'status' });
-let exportMsg = '';
-let exportWarn = '';
-const showStatus = () => {
-  footStatus.replaceChildren(...(exportWarn ? [el('span', { class: 'warn' }, exportWarn)] : []), ...(exportMsg ? [el('span', {}, exportMsg)] : []));
-  footStatus.hidden = !exportWarn && !exportMsg;
-};
-
-// Force show merges detailed tiles, 4× more per zoom level out; past a road type's or label class's floor
-// there would be too many, so it turns itself off and stays off until ticked again. True if it turned any off.
-const forcedOff = new Map<ForcePath, string>(); // why each was turned off, for its info icon
-const forceLabel = (p: ForcePath) => {
-  const c = sections.flatMap((s) => s.controls).find((c) => (c.type === 'line' || c.type === 'labelClass') && c.path === p);
-  return c?.type === 'line' || c?.type === 'labelClass' ? c.label : p;
-};
-function enforceForceFloors() {
-  const z = map.getZoom();
-  for (const p of FORCE_PATHS) if (forced(settings, p).force) forcedOff.delete(p);
-  const off = FORCE_PATHS.filter((p) => forced(settings, p).force && z < forceFloor(settings, p));
-  if (!off.length) return false;
-  for (const p of off) {
-    forced(settings, p).force = false;
-    const floor = forceFloor(settings, p);
-    forcedOff.set(p, `Turned off at zoom ${z.toFixed(1)}, since ${forceLabel(p).toLowerCase()} can only be forced from zoom ${floor} or closer. Click to zoom to ${floor}, then tick it again.`);
-  }
-  panel.refresh();
-  return true;
+let statusMessage = '';
+let sizeWarning = '';
+function showStatus() {
+  footStatus.replaceChildren(...(sizeWarning ? [el('span', { class: 'warn' }, sizeWarning)] : []), ...(statusMessage ? [el('span', {}, statusMessage)] : []));
+  footStatus.hidden = !sizeWarning && !statusMessage;
+}
+function say(message: string) {
+  statusMessage = message;
+  showStatus();
 }
 
-const forceInfo = (p: ForcePath): ForceInfo => ({
-  note: forceNote(p),
-  off: () => (forced(settings, p).force ? null : (forcedOff.get(p) ?? null)),
-  // Clicking the yellow icon fades it back, zooms to where Force show works and ticks it again once there
-  // (ticked sooner, the zoom check would turn it straight back off).
-  restore: () => {
-    forcedOff.delete(p);
-    panel.refresh();
-    map.once('moveend', () => {
-      forced(settings, p).force = true;
-      panel.refresh();
-      apply('style');
-    });
-    map.easeTo({ zoom: forceFloor(settings, p), duration: 600 });
-  },
-});
-const forceNote = (p: ForcePath) => () => {
-  const floor = forceFloor(settings, p);
-  const near = forced(settings, p).force && map.getZoom() < floor + 1 ? ` The map is at ${map.getZoom().toFixed(1)}, close to that limit.` : '';
-  return `Keeps them showing when zoomed out, from zoom-${forceDataZoom(settings, p)} data, whatever Min zoom says. Works down to zoom ${floor}; zooming out further turns it off.${near} Slower when zoomed out.`;
-};
-
-// Presets: Save writes to the preset last loaded or saved, or asks for a name.
 const PRESET_KEY = 'map-art:preset';
 let presetName = localStorage.getItem(PRESET_KEY) ?? '';
-const setPreset = (name: string) => {
+const presetExists = () => !!presetName && !!loadPresets()[presetName];
+function setPreset(name: string) {
   presetName = name;
   localStorage.setItem(PRESET_KEY, name);
   syncSave();
-};
+}
 function savePreset(name: string) {
   const presets = loadPresets();
   presets[name] = structuredClone(settings);
   savePresets(presets);
   setPreset(name);
-  exportMsg = `Saved “${name}”`;
-  showStatus();
+  say(`Saved “${name}”`);
 }
 function saveAs() {
   const name = prompt('Preset name', presetName || 'My map')?.trim();
   if (name) savePreset(name);
 }
-const jsonFile = el('input', { type: 'file', accept: '.json,application/json', hidden: '' }) as HTMLInputElement;
-jsonFile.onchange = async () => {
-  const f = jsonFile.files?.[0];
-  if (!f) return;
+function deletePreset() {
+  if (!confirm(`Delete preset “${presetName}”?`)) return;
+  const presets = loadPresets();
+  delete presets[presetName];
+  savePresets(presets);
+  setPreset('');
+}
+
+const importInput = el('input', { type: 'file', accept: '.json,application/json', hidden: '' });
+importInput.onchange = async () => {
+  const file = importInput.files?.[0];
+  if (!file) return;
   try {
-    setSettings(JSON.parse(await f.text()));
-    exportMsg = `Imported “${f.name}”`;
-    showStatus();
+    setSettings(JSON.parse(await file.text()));
+    say(`Imported “${file.name}”`);
   } catch {
     alert('Could not read that preset file.');
   }
-  jsonFile.value = '';
+  importInput.value = '';
 };
-const save = split(false, 'More save options', () => {
+const saveSplit = split('Save', false, 'More save options', () => {
   const names = Object.keys(loadPresets()).sort();
   return [
     { label: 'Save as new preset…', run: saveAs },
@@ -678,39 +615,24 @@ const save = split(false, 'More save options', () => {
     'sep',
     { label: 'Download JSON', run: () => download(new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' }), 'map-preset.json') },
     'sep',
-    {
-      label: presetName ? `Delete “${presetName}”…` : 'Delete preset…',
-      disabled: !presetName,
-      run: () => {
-        if (!confirm(`Delete preset “${presetName}”?`)) return;
-        const presets = loadPresets();
-        delete presets[presetName];
-        savePresets(presets);
-        setPreset('');
-      },
-    },
-    {
-      label: 'Reset all settings…',
-      run: () => confirm(`Reset all settings to the ${settings.template} template?`) && setSettings({ ...structuredClone(templateDefaults(settings.template)), view: settings.view }),
-    },
+    { label: presetName ? `Delete “${presetName}”…` : 'Delete preset…', disabled: !presetName, run: deletePreset },
+    { label: 'Reset all settings…', run: () => confirm(`Reset all settings to the ${settings.template} template?`) && setSettings({ ...structuredClone(templateDefaults(settings.template)), view: settings.view }) },
   ];
 });
-save.main.textContent = 'Save';
-save.main.onclick = () => (presetName && loadPresets()[presetName] ? savePreset(presetName) : saveAs());
+saveSplit.main.onclick = () => (presetExists() ? savePreset(presetName) : saveAs());
 function syncSave() {
-  save.main.title = presetName && loadPresets()[presetName] ? `Save to “${presetName}”` : 'Save as a new preset';
+  saveSplit.main.title = presetExists() ? `Save to “${presetName}”` : 'Save as a new preset';
 }
 syncSave();
-const importBtn = el('button', { type: 'button', class: 'foot-btn', title: 'Import a saved config (JSON)', 'aria-label': 'Import a saved config' }, materialIcon(MATERIAL.upload)) as HTMLButtonElement;
-importBtn.onclick = () => jsonFile.click();
+const importBtn = el('button', { type: 'button', class: 'foot-btn', title: 'Import a saved config (JSON)', 'aria-label': 'Import a saved config' }, materialIcon(MATERIAL.upload));
+importBtn.onclick = () => importInput.click();
 
-const FORMAT_IDS = Object.keys(FORMATS) as ExportFormat[];
-const exp = split(true, 'Export format', () =>
-  FORMAT_IDS.map((f) => ({
-    label: FORMATS[f].label,
-    checked: settings.export.format === f,
+const exportSplit = split('Export', true, 'Export format', () =>
+  (Object.keys(FORMATS) as ExportFormat[]).map((format) => ({
+    label: FORMATS[format].label,
+    checked: settings.export.format === format,
     run: () => {
-      settings.export.format = f;
+      settings.export.format = format;
       persist();
       updateExportInfo();
     },
@@ -718,89 +640,80 @@ const exp = split(true, 'Export format', () =>
 );
 const maxDim = maxCanvasDim();
 let exporting = false;
-
 function updateExportInfo() {
   const { width, height } = exportPixels(settings);
   const over = width > maxDim || height > maxDim;
-  exp.main.textContent = 'Export';
-  exp.main.title = `Export as ${FORMATS[settings.export.format].label}`;
-  exp.main.disabled = over || exporting;
-  exportWarn = over ? `${width} × ${height} px is over this GPU’s ${maxDim} px limit; lower the size or DPI.` : '';
+  exportSplit.main.title = `Export as ${FORMATS[settings.export.format].label}`;
+  exportSplit.main.disabled = over || exporting;
+  sizeWarning = over ? `${width} × ${height} px is over this GPU’s ${maxDim} px limit; lower the size or DPI.` : '';
   showStatus();
 }
-
-exp.main.onclick = async () => {
+exportSplit.main.onclick = async () => {
   exporting = true;
   updateExportInfo();
-  const f = frameRect();
-  const t0 = performance.now();
+  const frame = frameRect();
+  const started = performance.now();
   try {
-    // Labels are fitted from what's on screen now, so the export matches Preview.
-    const labels = settings.mode === 'original' ? undefined : await fitLabels(map, f, E());
-    // The export map is centred on its area, which sits right of the panel, not on the stage centre the saved view holds.
+    const labels = settings.mode === 'original' ? undefined : await fitLabels(map, frame, effectiveSettings());
     const layout = posterNow();
-    const a = settings.mode === 'original' ? layout.poster : layout.map;
-    const c = map.unproject([a.x + a.width / 2, a.y + a.height / 2]);
+    const c = map.unproject(centreOf(settings.mode === 'original' ? layout.poster : layout.map));
     const view = { ...settings.view, center: [c.lng, c.lat] as [number, number] };
-    const blob = await renderPoster({ ...settings, view }, layout, (m) => ((exportMsg = m), showStatus()), labels);
+    const blob = await renderPoster({ ...settings, view }, layout, say, labels);
     const { width, height } = exportPixels(settings);
-    const e = { ...settings.export, ...posterSize(settings) };
-    download(blob, `map-${e.width}x${e.height}${e.unit}-${e.dpi}dpi-${width}x${height}.${FORMATS[e.format].ext}`);
-    exportMsg = `Done in ${((performance.now() - t0) / 1000).toFixed(1)} s (${(blob.size / 1e6).toFixed(1)} MB)`;
+    const print = { ...settings.export, ...posterSize(settings) };
+    download(blob, `map-${print.width}x${print.height}${print.unit}-${print.dpi}dpi-${width}x${height}.${FORMATS[print.format].ext}`);
+    statusMessage = `Done in ${((performance.now() - started) / 1000).toFixed(1)} s (${(blob.size / 1e6).toFixed(1)} MB)`;
   } catch (err) {
     console.error(err);
-    exportMsg = `Export failed. ${(err as Error).message}`;
+    statusMessage = `Export failed. ${(err as Error).message}`;
   } finally {
     exporting = false;
     updateExportInfo();
   }
 };
 
-document.getElementById('panel-foot')!.append(footStatus, el('div', { class: 'foot-buttons' }, importBtn, save.wrap, exp.wrap), jsonFile);
+panelFoot.append(footStatus, el('div', { class: 'foot-buttons' }, importBtn, saveSplit.wrap, exportSplit.wrap), importInput);
 
-function setSettings(next: Settings) {
-  const known = !!TEMPLATES[(next as Partial<Settings>).template ?? ''];
-  settings = withDefaults(next);
-  if (!known) settings.template = closestTemplate(settings); // presets and files from before templates were recorded
-  panel.refresh();
-  syncTemplates();
-  map.jumpTo({ center: settings.view.center, zoom: settings.view.zoom, bearing: settings.view.bearing });
-  apply('all');
-}
-
-// --- custom controls ------------------------------------------------------------
-// Applies a colour theme to the palette and every layer's colours. Like the templates, the default
-// (the first theme) leads and the rest follow alphabetically.
 function themeControl(): HTMLElement {
   const [first, ...rest] = Object.keys(THEMES);
   const names = [first, ...rest.sort((a, b) => a.localeCompare(b))];
-  const sel = el('select', { 'aria-label': 'Theme' }, el('option', { value: '' }, 'Choose…'), ...names.map((k) => el('option', { value: k }, k))) as HTMLSelectElement;
-  sel.onchange = () => {
-    if (!sel.value) return;
-    settings = applyTheme(settings, THEMES[sel.value]);
-    sel.value = '';
+  const select = el('select', { 'aria-label': 'Theme' }, el('option', { value: '' }, 'Choose…'), ...names.map((k) => el('option', { value: k }, k)));
+  select.onchange = () => {
+    if (!select.value) return;
+    settings = applyTheme(settings, THEMES[select.value]);
+    select.value = '';
     panel.refresh();
     apply('palette');
   };
-  return row('Theme', null, selectBox(sel));
-}
-
-// Zooms about the frame centre, which sits right of the panel, so the preview stays centred where the stage centre would drift.
-function zoomAroundFrame(zoom: number) {
-  const f = frameRect();
-  map.easeTo({ zoom, around: map.unproject([f.x + f.width / 2, f.y + f.height / 2]), duration: 0 });
+  return row('Theme', null, selectBox(select));
 }
 
 function zoomControl(): HTMLElement {
+  const zoomAroundFrame = (zoom: number) => map.easeTo({ zoom, around: map.unproject(centreOf(frameRect())), duration: 0 });
   const { box, sync } = numberBox({ label: 'Map zoom', step: 0.1, places: 2, read: () => map.getZoom(), write: zoomAroundFrame, valid: (z) => z >= 0 && z <= 22 });
   map.on('zoom', sync);
   return row('Map zoom', null, box);
 }
 
-// What a newly added font can be used for, per section, in the section's own order. Every target takes a
-// family: its Bold and Italic pick the face.
-const POSTER_TEXTS: [string, string][] = [['title', 'Title'], ['subtitle', 'Subtitle'], ['credits', 'Credits'], ['date', 'Date']];
-// The label classes in the Labels section, and whether each offers Force show.
+const searchedSyncs: (() => void)[] = [];
+function searchedInfo(): HTMLElement {
+  const text = el('span');
+  const clear = el('button', { type: 'button', class: 'link' }, 'Clear');
+  clear.onclick = () => {
+    settings.labels.searchedName = '';
+    panel.refresh();
+    apply('style');
+  };
+  const sync = () => {
+    text.textContent = settings.labels.searchedName ? `“${settings.labels.searchedName}”` : 'Search for a place to enlarge its label.';
+    clear.hidden = !settings.labels.searchedName;
+  };
+  searchedSyncs.push(sync);
+  sync();
+  return el('div', { class: 'searched-info' }, text, clear);
+}
+
+const POSTER_TEXTS: [PosterTextKey, string][] = [['title', 'Title'], ['subtitle', 'Subtitle'], ['credits', 'Credits'], ['date', 'Date']];
 const LABEL_CLASSES: [key: string, label: string, force: boolean][] = [
   ['capital', 'Capitals', false],
   ['city', 'Cities', true],
@@ -816,25 +729,6 @@ const LABEL_CLASSES: [key: string, label: string, force: boolean][] = [
 const posterFontTargets = [{ label: 'Default', path: 'poster.style.font' }, ...POSTER_TEXTS.map(([k, label]) => ({ label, path: `poster.${k}.font` }))];
 const labelFontTargets = [{ label: 'Default', path: 'labels.style.font' }, ...LABEL_CLASSES.map(([k, label]) => ({ label, path: `labels.${k}.font` }))];
 
-// Names the last searched place, with a button to stop enlarging it.
-function searchedInfo(): HTMLElement {
-  const text = el('span');
-  const clear = el('button', { type: 'button', class: 'link' }, 'Clear') as HTMLButtonElement;
-  clear.onclick = () => {
-    settings.labels.searchedName = '';
-    panel.refresh();
-    apply('style');
-  };
-  const sync = () => {
-    text.textContent = settings.labels.searchedName ? `“${settings.labels.searchedName}”` : 'Search for a place to enlarge its label.';
-    clear.hidden = !settings.labels.searchedName;
-  };
-  searchedSyncs.push(sync);
-  sync();
-  return el('div', { class: 'searched-info' }, text, clear);
-}
-
-// Add a font: the same picker closes Text and Labels, each offering its own texts.
 const addFont = (targets: { label: string; path: string }[]): Control => ({
   type: 'group',
   label: 'Add a font',
@@ -860,7 +754,6 @@ const addFont = (targets: { label: string; path: string }[]): Control => ({
   ],
 });
 
-/** The Text Default's font, style, size, letter spacing, case and curve (settings PosterLettering). */
 const textDefault: Control = {
   type: 'group',
   label: 'Default',
@@ -875,27 +768,63 @@ const textDefault: Control = {
   ],
 };
 
-/** A line of poster text's lettering: each value follows the Text Default (greyed) until set here. */
-const lettering = (k: PosterTextKey, min: number, max: number, step: number): Control[] => {
-  const p = `poster.${k}`, d = () => settings.poster.style;
+function lettering(k: PosterTextKey, min: number, max: number, step: number): Control[] {
+  const p = `poster.${k}`;
   return [
     { type: 'font', path: p, fonts: families },
     { type: 'textStyle', path: p },
-    { type: 'inherit', path: `${p}.size`, label: 'Size', min, max, step, unit: 'pt', fallback: () => d().size * TEXT_SIZE[k] },
-    { type: 'inherit', path: `${p}.letterSpacing`, label: 'Letter spacing', min: 0, max: 1.5, step: 0.01, unit: 'em', fallback: () => d().letterSpacing },
+    { type: 'inherit', path: `${p}.size`, label: 'Size', min, max, step, unit: 'pt', fallback: () => settings.poster.style.size * TEXT_SIZE[k] },
+    { type: 'inherit', path: `${p}.letterSpacing`, label: 'Letter spacing', min: 0, max: 1.5, step: 0.01, unit: 'em', fallback: () => settings.poster.style.letterSpacing },
     { type: 'textCase', path: p },
-    { type: 'inherit', path: `${p}.curve`, label: 'Curve', min: -1, max: 1, step: 0.01, fallback: () => d().curve },
+    { type: 'inherit', path: `${p}.curve`, label: 'Curve', min: -1, max: 1, step: 0.01, fallback: () => settings.poster.style.curve },
   ];
-};
+}
 
-// Rotate's info icon turns yellow when the place would fill the map area clearly better the other way round.
+type ForceControl = Extract<Control, { type: 'line' | 'labelClass' }>;
+const forcedOff = new Map<ForcePath, string>();
+const forceLabel = (p: ForcePath) => sections.flatMap((s) => s.controls).find((c): c is ForceControl => (c.type === 'line' || c.type === 'labelClass') && c.path === p)?.label ?? p;
+
+function enforceForceFloors() {
+  const z = map.getZoom();
+  for (const p of FORCE_PATHS) if (forced(settings, p).force) forcedOff.delete(p);
+  const off = FORCE_PATHS.filter((p) => forced(settings, p).force && z < forceFloor(settings, p));
+  if (!off.length) return false;
+  for (const p of off) {
+    forced(settings, p).force = false;
+    const floor = forceFloor(settings, p);
+    forcedOff.set(p, `Turned off at zoom ${z.toFixed(1)}, since ${forceLabel(p).toLowerCase()} can only be forced from zoom ${floor} or closer. Click to zoom to ${floor}, then tick it again.`);
+  }
+  panel.refresh();
+  return true;
+}
+
+const forceInfo = (p: ForcePath): ForceInfo => ({
+  note: () => {
+    const floor = forceFloor(settings, p);
+    const near = forced(settings, p).force && map.getZoom() < floor + 1 ? ` The map is at ${map.getZoom().toFixed(1)}, close to that limit.` : '';
+    return `Keeps them showing when zoomed out, from zoom-${forceDataZoom(settings, p)} data, whatever Min zoom says. Works down to zoom ${floor}; zooming out further turns it off.${near} Slower when zoomed out.`;
+  },
+  off: () => (forced(settings, p).force ? null : (forcedOff.get(p) ?? null)),
+  restore: () => {
+    forcedOff.delete(p);
+    panel.refresh();
+    map.once('moveend', () => {
+      forced(settings, p).force = true;
+      panel.refresh();
+      apply('style');
+    });
+    map.easeTo({ zoom: forceFloor(settings, p), duration: 600 });
+  },
+});
+
+const CLEARLY_BETTER_FILL = 1.15;
 const turnAdvice = () => {
   if (!placeOnly(settings)) return null;
-  const up = fillFraction(settings, false), turned = fillFraction(settings, true);
-  const t = settings.export.rotate;
-  return { now: t ? turned : up, other: t ? up : turned, hot: (t ? up : turned) > (t ? turned : up) * 1.15 };
+  const rotated = settings.export.rotate;
+  const now = fillFraction(settings, rotated), other = fillFraction(settings, !rotated);
+  return { now, other, hot: other > now * CLEARLY_BETTER_FILL };
 };
-const pct = (v: number) => `${Math.round(v * 100)}%`;
+const percent = (v: number) => `${Math.round(v * 100)}%`;
 const rotateHint: Hint = {
   hot: () => !!turnAdvice()?.hot,
   act: () => {
@@ -905,17 +834,14 @@ const rotateHint: Hint = {
     fitPlace();
   },
   text: () => {
-    const a = turnAdvice();
-    if (!a) return 'Turns the poster sideways, swapping width and height. With Place only on, this turns yellow when the place would fill more of the map the other way.';
+    const advice = turnAdvice();
+    if (!advice) return 'Turns the poster sideways, swapping width and height. With Place only on, this turns yellow when the place would fill more of the map the other way.';
     const name = settings.labels.searchedName || 'The place';
     const way = settings.export.rotate ? 'upright' : 'rotated';
-    return a.hot
-      ? `${name} fills ${pct(a.now)} of the map; ${way}, it would fill ${pct(a.other)}. Click to turn the poster.`
-      : `${name} fills ${pct(a.now)} of the map; ${way}, it would fill ${pct(a.other)}.`;
+    return `${name} fills ${percent(advice.now)} of the map; ${way}, it would fill ${percent(advice.other)}.${advice.hot ? ' Click to turn the poster.' : ''}`;
   },
 };
 
-// --- sections ---------------------------------------------------------------------
 const unit = () => settings.export.unit;
 const POSTER = 'Poster', STYLE = 'Style';
 const sections: Section[] = [
@@ -1030,7 +956,7 @@ const sections: Section[] = [
         label: 'Date',
         show: 'poster.date.show',
         controls: [
-          { type: 'text', path: 'poster.date.text', label: 'Text', placeholder: () => currentMonthYear() },
+          { type: 'text', path: 'poster.date.text', label: 'Text', placeholder: currentMonthYear },
           ...lettering('date', 5, 60, 0.5),
           { type: 'range', path: 'poster.date.offset', label: 'Gap below map', min: 0, max: 144, step: 1, unit: 'pt' },
         ],
@@ -1170,7 +1096,7 @@ const sections: Section[] = [
         label: 'Place-of-interest kinds',
         controls: [
           { type: 'toggle', path: 'labels.poiMarker', label: 'Dot marker' },
-          ...(Object.keys(POI_GROUPS) as PoiGroup[]).map((g): Control => ({ type: 'toggle', path: `labels.poiGroups.${g}`, label: g[0].toUpperCase() + g.slice(1) })),
+          ...Object.keys(POI_GROUPS).map((g): Control => ({ type: 'toggle', path: `labels.poiGroups.${g}`, label: g[0].toUpperCase() + g.slice(1) })),
           { type: 'note', text: 'Place-of-interest names only exist in zoom-14 data. Set Label data to “all” under Placement, or tick Force show on Places of interest, to see them zoomed out.' },
         ],
       },
@@ -1201,17 +1127,15 @@ const sections: Section[] = [
 ];
 
 const panel = new Panel(
-  document.getElementById('panel-body')!,
-  S,
+  panelBody,
+  () => settings,
   (path, kind) => {
     apply(kind);
-    if (REFIT.test(path)) fitPlace();
+    if (REFITS_PLACE.test(path)) fitPlace();
   },
   () => templateDefaults(settings.template),
-  E,
+  effectiveSettings,
 );
 panel.build(sections);
 syncTemplates();
-syncModeUI();
-
 apply('init');

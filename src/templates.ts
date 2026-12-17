@@ -1,8 +1,5 @@
 import { DEFAULTS, THEMES, applyTheme, merge, type AreaStyle, type DeepPartial, type Layers, type PosterLettering, type PosterText, type Settings, type Theme } from './settings';
 
-// Built-in starting points. A template is a colour theme plus overrides on the
-// defaults; applying one keeps the place, the poster size and the title text.
-
 interface Template {
   description: string;
   theme: Theme;
@@ -11,28 +8,21 @@ interface Template {
 
 const AREAS = ['building', 'pier', 'landuse', 'industrial', 'park', 'cemetery', 'institution', 'recreation', 'airport', 'grass', 'wood', 'wetland', 'bare'] as const;
 
-/** Layer overrides with `common` applied to every area layer underneath its own overrides. */
-function withAreas(common: DeepPartial<AreaStyle>, layers: DeepPartial<Layers> = {}): DeepPartial<Layers> {
+const LOOK: (keyof Settings)[] = ['palette', 'adjust', 'water', 'paper', 'layers', 'labels', 'poster'];
+
+const PLAN_BOUNDARY = { color: '#5e4c37', opacity: 0.85, dash: 'dash-dot' as const };
+
+function withAreas(common: DeepPartial<AreaStyle>, layers: DeepPartial<Layers>): DeepPartial<Layers> {
   const out: Record<string, unknown> = { ...layers };
-  for (const k of AREAS) out[k] = { ...common, ...layers[k] };
+  for (const area of AREAS) out[area] = { ...common, ...layers[area] };
   return out as DeepPartial<Layers>;
 }
 
-const INK_TRACE: Theme = {
-  palette: { paper: '#f2f0e9', water: '#f2f0e9', waterLines: '#161616', label: '#111111', waterLabel: '#1c1c1c', halo: '#f2f0e9' },
-  layers: THEMES['Monochrome Ink'].layers,
-};
+const italicIn = (font: string) => Object.fromEntries((['water', 'island', 'peak'] as const).map((key) => [key, { font }]));
 
-// Measured from a reference export (Stoneham, 18x24 in at 300 DPI): Monochrome Ink with sepia boundaries.
-const TOWN_PLAN: Theme = THEMES['Monochrome Ink'];
+const lettering = (style: DeepPartial<PosterLettering>, titleSize?: number) => ({ style, ...(titleSize ? { title: { size: titleSize } } : {}) });
 
-// Water names, islands and hills in a family's italic.
-const italicIn = (font: string) => Object.fromEntries((['water', 'island', 'peak'] as const).map((k) => [k, { font }]));
-// The title and subtitle follow the Text Default, so a template letters them there, the title at its own size if given; the credits and the date share a look of their own.
-const titled = (look: DeepPartial<PosterLettering>, size?: number) => ({ style: look, ...(size ? { title: { size } } : {}) });
-const footed = (look: DeepPartial<PosterText>) => ({ credits: look, date: look });
-// Boundaries keep Sepia 1875's brown, at every admin level, in the old single dash-dot rule.
-const PLAN_BOUNDARY = { color: '#5e4c37', opacity: 0.85, dash: 'dash-dot' as const };
+const footers = (look: DeepPartial<PosterText>) => ({ credits: look, date: look });
 
 export const TEMPLATES: Record<string, Template> = {
   'Boston 1875': {
@@ -65,7 +55,7 @@ export const TEMPLATES: Record<string, Template> = {
       paper: { grain: 0.35 },
       poster: {
         border: 'double',
-        ...titled({ font: 'IM Fell English', bold: false, case: 'title', letterSpacing: 0.05 }, 60),
+        ...lettering({ font: 'IM Fell English', bold: false, case: 'title', letterSpacing: 0.05 }, 60),
       },
     },
   },
@@ -89,8 +79,8 @@ export const TEMPLATES: Record<string, Template> = {
       paper: { grain: 0.12 },
       poster: {
         border: 'single',
-        ...titled({ bold: false, letterSpacing: 0.6 }, 54),
-        ...footed({ font: 'Old Standard TT' }),
+        ...lettering({ bold: false, letterSpacing: 0.6 }, 54),
+        ...footers({ font: 'Old Standard TT' }),
       },
     },
   },
@@ -121,15 +111,18 @@ export const TEMPLATES: Record<string, Template> = {
       },
       poster: {
         border: 'single',
-        ...titled({ bold: false, case: 'title', letterSpacing: 0.1 }, 58),
-        ...footed({ font: 'Old Standard TT' }),
+        ...lettering({ bold: false, case: 'title', letterSpacing: 0.1 }, 58),
+        ...footers({ font: 'Old Standard TT' }),
       },
     },
   },
 
   'Ink Trace': {
     description: 'A pen tracing on vellum, with black outlines only, no tints and hand-wobbled rings.',
-    theme: INK_TRACE,
+    theme: {
+      palette: { paper: '#f2f0e9', water: '#f2f0e9', waterLines: '#161616', label: '#111111', waterLabel: '#1c1c1c', halo: '#f2f0e9' },
+      layers: THEMES['Monochrome Ink'].layers,
+    },
     settings: {
       water: { fillOpacity: 0, spacing: 2, growth: 1.04, rings: 32, falloff: 0.9, lineWidth: 0.35, shoreWidth: 0.9, jitter: 0.35 },
       layers: withAreas({ fillOpacity: 0, pattern: 'none', outline: true, outlineWidth: 0.45, outlineOpacity: 0.85, outlineDash: 'solid' }, {
@@ -152,15 +145,15 @@ export const TEMPLATES: Record<string, Template> = {
       poster: {
         border: 'single',
         borderWidth: 0.75,
-        ...titled({ font: 'IM Fell DW Pica', bold: false, letterSpacing: 0.4 }),
-        ...footed({ font: 'IM Fell DW Pica' }),
+        ...lettering({ font: 'IM Fell DW Pica', bold: false, letterSpacing: 0.4 }),
+        ...footers({ font: 'IM Fell DW Pica' }),
       },
     },
   },
 
   'Town Plan': {
     description: 'A suburban town plan with black streets, grey house blocks, sepia dash-dot town lines, tight fading rings and no title.',
-    theme: TOWN_PLAN,
+    theme: THEMES['Monochrome Ink'],
     settings: {
       water: { spacing: 1.2, growth: 1.05, rings: 22, falloff: 3.3 },
       layers: {
@@ -191,54 +184,15 @@ export const TEMPLATES: Record<string, Template> = {
         borderWidth: 1,
         title: { show: false },
         subtitle: { show: false },
-        ...footed({ size: 14 }),
+        ...footers({ size: 14 }),
       },
     },
   },
 };
 
-/** The template new users start from. */
-export const START_TEMPLATE = 'Ink Trace';
-
-/** Applies a template to the defaults, keeping what is about the place and the print rather than the look. */
-export function applyTemplate(current: Settings, name: string): Settings {
-  const t = TEMPLATES[name];
-  const next = merge(applyTheme(structuredClone(DEFAULTS), t.theme), t.settings);
-  next.template = name;
-  next.mode = current.mode;
-  next.previewQuality = current.previewQuality;
-  next.view = current.view;
-  next.target = current.target;
-  next.export = current.export;
-  next.labels.searchedName = current.labels.searchedName;
-  next.poster.title.text = current.poster.title.text;
-  next.poster.subtitle.text = current.poster.subtitle.text;
-  next.poster.credits.text = current.poster.credits.text;
-  next.poster.date.text = current.poster.date.text;
-  return next;
-}
+const START_TEMPLATE = 'Ink Trace';
 
 const cache = new Map<string, Settings>();
-/** What a reset returns to: the template's own values on the base defaults (unknown names fall back to the base). */
-export function templateDefaults(name: string): Settings {
-  if (!TEMPLATES[name]) return DEFAULTS;
-  if (!cache.has(name)) cache.set(name, applyTemplate(structuredClone(DEFAULTS), name));
-  return cache.get(name)!;
-}
-
-/** First-visit settings: the base defaults with the starting template applied. */
-export function startSettings(): Settings {
-  return structuredClone(templateDefaults(START_TEMPLATE));
-}
-
-/** The colours a template's swatch shows: paper, water, and the ink of its lines and labels. */
-export function templateColours(name: string): { paper: string; water: string; ink: string } {
-  const p = TEMPLATES[name].theme.palette;
-  return { paper: p.paper, water: p.water, ink: p.label };
-}
-
-// The look, not the place or the print: what a template sets.
-const LOOK: (keyof Settings)[] = ['palette', 'adjust', 'water', 'paper', 'layers', 'labels', 'poster'];
 
 function leaves(o: unknown, prefix = '', out = new Map<string, unknown>()) {
   if (o && typeof o === 'object' && !Array.isArray(o)) for (const [k, v] of Object.entries(o)) leaves(v, `${prefix}.${k}`, out);
@@ -246,16 +200,42 @@ function leaves(o: unknown, prefix = '', out = new Map<string, unknown>()) {
   return out;
 }
 
-/** The template whose values the settings share most, for settings saved without one. */
+const lookLeaves = (s: Settings) => leaves(Object.fromEntries(LOOK.map((k) => [k, s[k]])));
+
+export function applyTemplate(current: Settings, name: string): Settings {
+  const template = TEMPLATES[name];
+  const next = merge(applyTheme(structuredClone(DEFAULTS), template.theme), template.settings);
+  Object.assign(next, { template: name, mode: current.mode, previewQuality: current.previewQuality, view: current.view, target: current.target, export: current.export });
+  next.labels.searchedName = current.labels.searchedName;
+  for (const key of ['title', 'subtitle', 'credits', 'date'] as const) next.poster[key].text = current.poster[key].text;
+  return next;
+}
+
+export function templateDefaults(name: string): Settings {
+  if (!TEMPLATES[name]) return DEFAULTS;
+  const settings = cache.get(name) ?? applyTemplate(structuredClone(DEFAULTS), name);
+  cache.set(name, settings);
+  return settings;
+}
+
+export function startSettings(): Settings {
+  return structuredClone(templateDefaults(START_TEMPLATE));
+}
+
+export function templateColours(name: string): { paper: string; water: string; ink: string } {
+  const { paper, water, label } = TEMPLATES[name].theme.palette;
+  return { paper, water, ink: label };
+}
+
 export function closestTemplate(s: Settings): string {
-  const mine = leaves(Object.fromEntries(LOOK.map((k) => [k, s[k]])));
-  let best = START_TEMPLATE, bestSame = -1;
+  const mine = lookLeaves(s);
+  let best = START_TEMPLATE;
+  let bestShared = -1;
   for (const name of Object.keys(TEMPLATES)) {
-    const d = templateDefaults(name);
-    const theirs = leaves(Object.fromEntries(LOOK.map((k) => [k, d[k]])));
-    let same = 0;
-    for (const [k, v] of mine) if (theirs.get(k) === v) same++;
-    if (same > bestSame) [best, bestSame] = [name, same];
+    const theirs = lookLeaves(templateDefaults(name));
+    let shared = 0;
+    for (const [path, value] of mine) if (theirs.get(path) === value) shared++;
+    if (shared > bestShared) [best, bestShared] = [name, shared];
   }
   return best;
 }

@@ -2,33 +2,50 @@ import { TEXT_SIZE, posterSize, type LabelCase, type PosterLettering, type Poste
 import { cssFont, faceFor, loadFonts } from './fonts';
 import { cased, charScales } from './labels/style';
 
-// The map sits inside the poster, inset by the margins, which carry a border, a
-// title and a footer. drawDecor() is shared by the Preview overlay and the export.
-
 export type Rect = { x: number; y: number; width: number; height: number };
 export interface PosterLayout {
   poster: Rect;
   map: Rect;
-  /** Screen px per poster inch. */
   pxPerInch: number;
 }
 
-/** Fits the poster into the stage with the map area centred, so the map centre is the stage centre. */
-export function posterLayout(s: Settings, stageW: number, stageH: number, pad = 36): PosterLayout {
+type Align = 'left' | 'center' | 'right';
+
+interface Lettering {
+  face: string;
+  size: number;
+  spacing: number;
+  case: LabelCase;
+  underline: boolean;
+  curve: number;
+}
+
+export const DEFAULT_ATTRIBUTION =
+  'Map data © OpenStreetMap contributors, ODbL · openstreetmap.org/copyright · © OpenMapTiles · openmaptiles.org · Tiles by OpenFreeMap';
+
+const POSTER_TEXTS: PosterTextKey[] = ['title', 'subtitle', 'credits', 'date'];
+const MAX_MARGIN_SHARE = 0.45;
+const CREDIT_SEPARATOR = ' · ';
+const UNDERLINE_SEGMENTS = 24;
+
+export function posterMargins(s: Settings, width: number, height: number) {
   const m = s.poster.margins;
+  const left = Math.min(m.left, width * MAX_MARGIN_SHARE), right = Math.min(m.right, width * MAX_MARGIN_SHARE);
+  const top = Math.min(m.top, height * MAX_MARGIN_SHARE), bottom = Math.min(m.bottom, height * MAX_MARGIN_SHARE);
+  return { left, right, top, bottom, mapWidth: width - left - right, mapHeight: height - top - bottom };
+}
+
+export function posterLayout(s: Settings, stageW: number, stageH: number, pad = 36): PosterLayout {
   const { width: W, height: H } = posterSize(s);
-  const l = Math.min(m.left, W * 0.45), r = Math.min(m.right, W * 0.45);
-  const t = Math.min(m.top, H * 0.45), b = Math.min(m.bottom, H * 0.45);
-  const mapW = W - l - r, mapH = H - t - b;
-  // Room needed so the poster fits even though the map (not the poster) is centred.
-  const needW = mapW + 2 * Math.max(l, r), needH = mapH + 2 * Math.max(t, b);
-  const k = Math.min((stageW - 2 * pad) / needW, (stageH - 2 * pad) / needH);
-  const mw = Math.round(mapW * k), mh = Math.round(mapH * k);
+  const { left, right, top, bottom, mapWidth, mapHeight } = posterMargins(s, W, H);
+  const centredWidth = mapWidth + 2 * Math.max(left, right), centredHeight = mapHeight + 2 * Math.max(top, bottom);
+  const scale = Math.min((stageW - 2 * pad) / centredWidth, (stageH - 2 * pad) / centredHeight);
+  const mw = Math.round(mapWidth * scale), mh = Math.round(mapHeight * scale);
   const mx = (stageW - mw) / 2, my = (stageH - mh) / 2;
   return {
     map: { x: mx, y: my, width: mw, height: mh },
-    poster: { x: mx - l * k, y: my - t * k, width: W * k, height: H * k },
-    pxPerInch: s.export.unit === 'in' ? k : k * 2.54,
+    poster: { x: mx - left * scale, y: my - top * scale, width: W * scale, height: H * scale },
+    pxPerInch: s.export.unit === 'in' ? scale : scale * 2.54,
   };
 }
 
@@ -36,17 +53,7 @@ export function currentMonthYear() {
   return new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 }
 
-interface Lettering {
-  face: string;
-  size: number; // px
-  spacing: number; // px between letters
-  case: LabelCase;
-  underline: boolean;
-  curve: number; // -1..1, positive bows upward ∩
-}
-
-/** A line's lettering: its own values where it has them, the Text Default's (poster.style) otherwise. */
-export function posterLook(s: Settings, k: PosterTextKey): PosterLettering {
+function posterLook(s: Settings, k: PosterTextKey): PosterLettering {
   const d = s.poster.style, t = s.poster[k];
   return {
     font: t.font ?? d.font,
@@ -60,16 +67,12 @@ export function posterLook(s: Settings, k: PosterTextKey): PosterLettering {
   };
 }
 
-const lettering = (t: PosterLettering, size: number): Lettering => ({
-  face: faceFor(t.font, t.bold, t.italic),
-  size,
-  spacing: t.letterSpacing * size,
-  case: t.case,
-  underline: t.underline,
-  curve: t.curve,
-});
+const faceOf = (t: PosterLettering) => faceFor(t.font, t.bold, t.italic);
 
-/** Each letter (cased, small caps smaller) with its advance, the set width, and how far a curve bends it, as labels do (labels/fit.ts). */
+function letteringAt(t: PosterLettering, size: number): Lettering {
+  return { face: faceOf(t), size, spacing: t.letterSpacing * size, case: t.case, underline: t.underline, curve: t.curve };
+}
+
 function setLetters(ctx: CanvasRenderingContext2D, text: string, l: Lettering) {
   const letters = charScales(text, l.case).map(({ ch, scale }) => {
     ctx.font = cssFont(l.face, l.size * scale);
@@ -79,139 +82,133 @@ function setLetters(ctx: CanvasRenderingContext2D, text: string, l: Lettering) {
   return { letters, width, sag: l.curve * width * 0.12 };
 }
 
-/** Ink above and below the baseline at the text's middle, curve included, for optical centring. */
 function inkExtent(ctx: CanvasRenderingContext2D, text: string, l: Lettering) {
   ctx.font = cssFont(l.face, l.size);
   const m = ctx.measureText(cased(text, l.case));
   const { width, sag } = setLetters(ctx, text, l);
-  return { ascent: m.actualBoundingBoxAscent + Math.max(0, -sag), descent: m.actualBoundingBoxDescent + Math.max(0, sag), width, sag };
+  return { ascent: m.actualBoundingBoxAscent + Math.max(0, -sag), descent: m.actualBoundingBoxDescent + Math.max(0, sag), width };
 }
 
-/** Draws text aligned left/center/right at x, its middle on baseline y: spaced, cased, bent along the curve, underlined if asked. */
-function spacedText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, l: Lettering, align: 'left' | 'center' | 'right') {
+function drawText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, l: Lettering, align: Align) {
   const { letters, width, sag } = setLetters(ctx, text, l);
   const start = align === 'left' ? x : align === 'right' ? x - width : x - width / 2;
   const half = width / 2;
-  // Height and slope of the baseline at u px from the middle: a parabola whose ends sit `sag` below it.
-  const along = (u: number) => (half ? { dy: (sag * u * u) / (half * half), slope: (2 * sag * u) / (half * half) } : { dy: 0, slope: 0 });
+  const middle = start + half;
+  const arcAt = (u: number) => (half ? { dy: (sag * u * u) / (half * half), slope: (2 * sag * u) / (half * half) } : { dy: 0, slope: 0 });
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   let cx = start;
   for (const { ch, font, width: w } of letters) {
-    const u = cx + w / 2 - (start + half);
-    const { dy, slope } = along(u);
+    const u = cx + w / 2 - middle;
+    const { dy, slope } = arcAt(u);
     ctx.font = font;
     ctx.save();
-    ctx.translate(start + half + u, y + dy);
+    ctx.translate(middle + u, y + dy);
     ctx.rotate(Math.atan(slope));
     ctx.fillText(ch, 0, 0);
     ctx.restore();
     cx += w + l.spacing;
   }
-  if (l.underline) {
-    const drop = l.size * 0.12, thick = Math.max(1, l.size * 0.05);
-    if (!sag) ctx.fillRect(start, y + drop, width, thick);
-    else {
-      ctx.beginPath();
-      for (let i = 0; i <= 24; i++) {
-        const u = -half + (width * i) / 24;
-        ctx.lineTo(start + half + u, y + along(u).dy + drop + thick / 2);
-      }
-      ctx.lineWidth = thick;
-      ctx.strokeStyle = ctx.fillStyle;
-      ctx.stroke();
-    }
+  if (!l.underline) return;
+  const drop = l.size * 0.12, thick = Math.max(1, l.size * 0.05);
+  if (!sag) {
+    ctx.fillRect(start, y + drop, width, thick);
+    return;
   }
+  ctx.beginPath();
+  for (let i = 0; i <= UNDERLINE_SEGMENTS; i++) {
+    const u = -half + (width * i) / UNDERLINE_SEGMENTS;
+    ctx.lineTo(middle + u, y + arcAt(u).dy + drop + thick / 2);
+  }
+  ctx.lineWidth = thick;
+  ctx.strokeStyle = ctx.fillStyle;
+  ctx.stroke();
 }
 
-/** Paints margins, border, title and footer in canvas px; `s` must be effective settings. */
-export async function drawDecor(ctx: CanvasRenderingContext2D, s: Settings, poster: Rect, map: Rect, pxPerInch: number) {
-  const P = s.poster;
-  const look = { title: posterLook(s, 'title'), subtitle: posterLook(s, 'subtitle'), credits: posterLook(s, 'credits'), date: posterLook(s, 'date') };
-  await loadFonts(Object.values(look).map((t) => faceFor(t.font, t.bold, t.italic)));
-  const pt = (v: number) => (v / 72) * pxPerInch;
-  ctx.save();
-
-  // Margins are pure white with no grain, so nothing is printed there.
+function whitenMargins(ctx: CanvasRenderingContext2D, poster: Rect, map: Rect) {
   ctx.beginPath();
   ctx.rect(poster.x, poster.y, poster.width, poster.height);
   ctx.rect(map.x, map.y, map.width, map.height);
   ctx.fillStyle = '#ffffff';
   ctx.fill('evenodd');
-
-  // Neatline: a single rule, or a thin inner and heavy outer rule like engraved maps.
-  ctx.strokeStyle = P.textColor;
-  const bw = Math.max(0.5, pt(P.borderWidth));
-  const borderOut = P.border === 'double' ? bw * 6.5 : P.border === 'single' ? bw : 0;
-  // Place only draws its own edge along the limits (limits.ts) instead of a rule round the map area.
-  const neatline = !(s.target.placeOnly && s.target.limits.length);
-  if (P.border !== 'none' && neatline) {
-    ctx.lineWidth = bw;
-    ctx.strokeRect(map.x - bw / 2, map.y - bw / 2, map.width + bw, map.height + bw);
-  }
-  if (P.border === 'double' && neatline) {
-    const gap = bw * 4;
-    ctx.lineWidth = bw * 2.5;
-    ctx.strokeRect(map.x - gap - bw * 1.25, map.y - gap - bw * 1.25, map.width + 2 * gap + bw * 2.5, map.height + 2 * gap + bw * 2.5);
-  }
-
-  ctx.fillStyle = P.textColor;
-  const alignX = (a: 'left' | 'center' | 'right') => (a === 'left' ? map.x : a === 'right' ? map.x + map.width : poster.x + poster.width / 2);
-
-  // Title and subtitle, centred as one block on their ink between the poster's top edge and the border.
-  const T = P.title, S = P.subtitle;
-  const heads = [
-    { text: T.show ? (T.text || s.labels.searchedName).trim() : '', l: lettering(look.title, pt(look.title.size)) },
-    { text: S.show ? S.text.trim() : '', l: lettering(look.subtitle, pt(look.subtitle.size)) },
-  ]
-    .filter((h) => h.text)
-    .map((h) => ({ ...h, ink: inkExtent(ctx, h.text, h.l) }));
-  if (heads.length) {
-    const gap = heads.length > 1 ? heads[1].l.size * 0.6 : 0;
-    const block = heads.reduce((a, h) => a + h.ink.ascent + h.ink.descent, gap);
-    const bandTop = poster.y, bandBottom = map.y - borderOut;
-    let y = (bandTop + bandBottom) / 2 - block / 2 + pt(T.offset);
-    for (const h of heads) {
-      spacedText(ctx, h.text, alignX(T.align), y + h.ink.ascent, h.l, T.align);
-      y += h.ink.ascent + h.ink.descent + gap;
-    }
-  }
-
-  // Credits left and date right, each a set gap below the border (inside the map if there's no room).
-  const C = P.credits, D = P.date;
-  const credit = C.text || DEFAULT_ATTRIBUTION;
-  const date = D.text || currentMonthYear();
-  const cl = lettering(look.credits, pt(look.credits.size)), dl = lettering(look.date, pt(look.date.size));
-  // The credit wraps at its " · " separators where it would run into the date.
-  const room = map.width - (D.show ? inkExtent(ctx, date, dl).width + cl.size * 2 : 0);
-  const lines: string[] = [];
-  for (const part of C.show ? credit.split(' · ') : []) {
-    const last = lines[lines.length - 1];
-    if (last && setLetters(ctx, `${last} · ${part}`, cl).width <= room) lines[lines.length - 1] = `${last} · ${part}`;
-    else lines.push(part);
-  }
-  const foot = (t: { offset: number }, lines: string[], l: Lettering, align: 'left' | 'right') => {
-    if (!lines.length) return;
-    const lh = l.size * 1.25;
-    // Baselines sit a cap height below the gap, so credits and date in the same lettering line up.
-    ctx.font = cssFont(l.face, l.size);
-    const ascent = ctx.measureText('H').actualBoundingBoxAscent + Math.max(0, -setLetters(ctx, lines[0], l).sag);
-    const descent = inkExtent(ctx, lines[lines.length - 1], l).descent;
-    const below = map.y + map.height + borderOut + pt(t.offset);
-    const span = (lines.length - 1) * lh;
-    const fits = below + ascent + span + descent <= poster.y + poster.height;
-    const inset = fits ? 0 : l.size * 0.8;
-    const first = fits ? below + ascent : map.y + map.height - inset - descent - span;
-    const x = align === 'left' ? map.x + inset : map.x + map.width - inset;
-    lines.forEach((line, i) => spacedText(ctx, line, x, first + i * lh, l, align));
-  };
-  if (D.show) foot(D, [date], dl, 'right');
-  foot(C, lines, cl, 'left');
-  ctx.restore();
 }
 
-// Print credit per each project's guidelines: OpenStreetMap needs its ODbL licence and the printed
-// URL openstreetmap.org/copyright; OpenMapTiles asks for "© OpenMapTiles" with openmaptiles.org;
-// OpenFreeMap has no formal requirement and is credited as in its own examples.
-export const DEFAULT_ATTRIBUTION =
-  'Map data © OpenStreetMap contributors, ODbL · openstreetmap.org/copyright · © OpenMapTiles · openmaptiles.org · Tiles by OpenFreeMap';
+function drawNeatline(ctx: CanvasRenderingContext2D, map: Rect, bw: number, double: boolean) {
+  ctx.lineWidth = bw;
+  ctx.strokeRect(map.x - bw / 2, map.y - bw / 2, map.width + bw, map.height + bw);
+  if (!double) return;
+  const gap = bw * 4;
+  ctx.lineWidth = bw * 2.5;
+  ctx.strokeRect(map.x - gap - bw * 1.25, map.y - gap - bw * 1.25, map.width + 2 * gap + bw * 2.5, map.height + 2 * gap + bw * 2.5);
+}
+
+function drawHeadings(ctx: CanvasRenderingContext2D, headings: { text: string; lettering: Lettering }[], x: number, align: Align, bandMiddle: number, offset: number) {
+  const inked = headings.filter((h) => h.text).map((h) => ({ ...h, ink: inkExtent(ctx, h.text, h.lettering) }));
+  const gap = inked.length > 1 ? inked[1].lettering.size * 0.6 : 0;
+  const block = inked.reduce((a, h) => a + h.ink.ascent + h.ink.descent, gap);
+  let y = bandMiddle - block / 2 + offset;
+  for (const h of inked) {
+    drawText(ctx, h.text, x, y + h.ink.ascent, h.lettering, align);
+    y += h.ink.ascent + h.ink.descent + gap;
+  }
+}
+
+function wrapCredit(ctx: CanvasRenderingContext2D, credit: string, l: Lettering, room: number) {
+  const lines: string[] = [];
+  for (const part of credit.split(CREDIT_SEPARATOR)) {
+    const last = lines.at(-1);
+    const joined = last && `${last}${CREDIT_SEPARATOR}${part}`;
+    if (joined && setLetters(ctx, joined, l).width <= room) lines[lines.length - 1] = joined;
+    else lines.push(part);
+  }
+  return lines;
+}
+
+function drawFootLines(ctx: CanvasRenderingContext2D, lines: string[], l: Lettering, align: 'left' | 'right', top: number, posterBottom: number, map: Rect) {
+  if (!lines.length) return;
+  const lineHeight = l.size * 1.25;
+  ctx.font = cssFont(l.face, l.size);
+  const capHeight = ctx.measureText('H').actualBoundingBoxAscent;
+  const ascent = capHeight + Math.max(0, -setLetters(ctx, lines[0], l).sag);
+  const descent = inkExtent(ctx, lines[lines.length - 1], l).descent;
+  const span = (lines.length - 1) * lineHeight;
+  const fits = top + ascent + span + descent <= posterBottom;
+  const inset = fits ? 0 : l.size * 0.8;
+  const first = fits ? top + ascent : map.y + map.height - inset - descent - span;
+  const x = align === 'left' ? map.x + inset : map.x + map.width - inset;
+  lines.forEach((line, i) => drawText(ctx, line, x, first + i * lineHeight, l, align));
+}
+
+export async function drawDecor(ctx: CanvasRenderingContext2D, s: Settings, poster: Rect, map: Rect, pxPerInch: number) {
+  const looks = POSTER_TEXTS.map((k) => posterLook(s, k));
+  await loadFonts(looks.map(faceOf));
+  const P = s.poster;
+  const pt = (v: number) => (v / 72) * pxPerInch;
+  const [title, subtitle, credits, date] = looks.map((t) => letteringAt(t, pt(t.size)));
+  const bw = Math.max(0.5, pt(P.borderWidth));
+  const borderReach = P.border === 'double' ? bw * 6.5 : P.border === 'single' ? bw : 0;
+  const edgeAlongLimits = s.target.placeOnly && s.target.limits.length > 0;
+  const footTop = (offset: number) => map.y + map.height + borderReach + pt(offset);
+
+  ctx.save();
+  whitenMargins(ctx, poster, map);
+  ctx.strokeStyle = P.textColor;
+  if (P.border !== 'none' && !edgeAlongLimits) drawNeatline(ctx, map, bw, P.border === 'double');
+  ctx.fillStyle = P.textColor;
+
+  const headings = [
+    { text: P.title.show ? (P.title.text || s.labels.searchedName).trim() : '', lettering: title },
+    { text: P.subtitle.show ? P.subtitle.text.trim() : '', lettering: subtitle },
+  ];
+  const { align } = P.title;
+  const headingX = align === 'left' ? map.x : align === 'right' ? map.x + map.width : poster.x + poster.width / 2;
+  drawHeadings(ctx, headings, headingX, align, (poster.y + (map.y - borderReach)) / 2, pt(P.title.offset));
+
+  const dateText = P.date.text || currentMonthYear();
+  const room = map.width - (P.date.show ? inkExtent(ctx, dateText, date).width + credits.size * 2 : 0);
+  const creditLines = P.credits.show ? wrapCredit(ctx, P.credits.text || DEFAULT_ATTRIBUTION, credits, room) : [];
+  const posterBottom = poster.y + poster.height;
+  if (P.date.show) drawFootLines(ctx, [dateText], date, 'right', footTop(P.date.offset), posterBottom, map);
+  drawFootLines(ctx, creditLines, credits, 'left', footTop(P.credits.offset), posterBottom, map);
+  ctx.restore();
+}

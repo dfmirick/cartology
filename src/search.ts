@@ -8,11 +8,15 @@ interface Hit {
   display_name: string;
   lat: string;
   lon: string;
-  boundingbox: [string, string, string, string]; // south, north, west, east
+  boundingbox: [south: string, north: string, west: string, east: string];
   geojson?: { type: string; coordinates: unknown };
 }
 
-/** The hit's outline as MultiPolygon coordinates, or none for a point or a road. */
+const NOMINATIM_SEARCH = 'https://nominatim.openstreetmap.org/search?format=json&limit=6&polygon_geojson=1&polygon_threshold=0.0005&q=';
+const FRAME_INSET = 24;
+const UNFITTED_ZOOM = 13;
+const MAX_ZOOM = 15;
+
 function limitsOf(hit: Hit): number[][][][] {
   const g = hit.geojson;
   if (g?.type === 'Polygon') return [g.coordinates as number[][][]];
@@ -20,55 +24,57 @@ function limitsOf(hit: Hit): number[][][][] {
   return [];
 }
 
-/** Nominatim place search (on Enter only, per its usage policy); onPick gets the place and a zoom that fits it in the frame. */
+const message = (text: string) => el('li', { class: 'muted' }, text);
+
 export function createSearch(map: MLMap, getFrame: () => Rect, stage: HTMLElement, onPick: (name: string, at: [number, number], zoom: number, limits: number[][][][]) => void): HTMLElement {
-  const input = el('input', { type: 'search', placeholder: 'Search a place, then Enter', 'aria-label': 'Search a place' }) as HTMLInputElement;
+  const input = el('input', { type: 'search', placeholder: 'Search a place, then Enter', 'aria-label': 'Search a place' });
   const results = el('ul', { class: 'search-results', hidden: '' });
   const form = el('form', { class: 'search', role: 'search' }, el('label', { class: 'search-field' }, icon(ICONS.search), input), results);
-
-  const close = () => results.setAttribute('hidden', '');
+  const close = () => {
+    results.hidden = true;
+  };
 
   function go(hit: Hit) {
     close();
-    input.value = hit.display_name.split(',').slice(0, 2).join(',');
-    const [s, n, w, e] = hit.boundingbox.map(Number);
-    const f = getFrame();
-    const pad = 24;
-    // Padding confines the fit to the frame rather than the whole stage.
-    const padding = {
-      top: f.y + pad,
-      left: f.x + pad,
-      bottom: stage.clientHeight - f.y - f.height + pad,
-      right: stage.clientWidth - f.x - f.width + pad,
+    const names = hit.display_name.split(',');
+    input.value = names.slice(0, 2).join(',');
+    const [south, north, west, east] = hit.boundingbox.map(Number);
+    const frame = getFrame();
+    const insetToFrame = {
+      top: frame.y + FRAME_INSET,
+      left: frame.x + FRAME_INSET,
+      bottom: stage.clientHeight - frame.y - frame.height + FRAME_INSET,
+      right: stage.clientWidth - frame.x - frame.width + FRAME_INSET,
     };
-    const cam = map.cameraForBounds(new maplibregl.LngLatBounds([w, s], [e, n]), { padding });
-    onPick(hit.display_name.split(',')[0].trim(), [+hit.lon, +hit.lat], Math.min(cam?.zoom ?? 13, 15), limitsOf(hit));
+    const camera = map.cameraForBounds(new maplibregl.LngLatBounds([west, south], [east, north]), { padding: insetToFrame });
+    onPick(names[0].trim(), [+hit.lon, +hit.lat], Math.min(camera?.zoom ?? UNFITTED_ZOOM, MAX_ZOOM), limitsOf(hit));
   }
 
-  form.onsubmit = async (ev) => {
-    ev.preventDefault();
-    const q = input.value.trim();
-    if (!q) return;
-    results.replaceChildren(el('li', { class: 'muted' }, 'Searching…'));
-    results.removeAttribute('hidden');
+  const resultItem = (hit: Hit) => {
+    const names = hit.display_name.split(',');
+    const item = el('li', { tabindex: '0' }, el('b', {}, names[0]), el('span', {}, names.slice(1, 4).join(',')));
+    item.onclick = () => go(hit);
+    item.onkeydown = (e) => e.key === 'Enter' && go(hit);
+    return item;
+  };
+
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const query = input.value.trim();
+    if (!query) return;
+    results.replaceChildren(message('Searching…'));
+    results.hidden = false;
     try {
-      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=6&polygon_geojson=1&polygon_threshold=0.0005&q=${encodeURIComponent(q)}`);
-      const hits: Hit[] = await r.json();
+      const response = await fetch(`${NOMINATIM_SEARCH}${encodeURIComponent(query)}`);
+      const hits: Hit[] = await response.json();
       if (!hits.length) {
-        results.replaceChildren(el('li', { class: 'muted' }, 'No matches'));
+        results.replaceChildren(message('No matches'));
         return;
       }
       if (hits.length === 1) return go(hits[0]);
-      results.replaceChildren(
-        ...hits.map((h) => {
-          const li = el('li', { tabindex: '0' }, el('b', {}, h.display_name.split(',')[0]), el('span', {}, h.display_name.split(',').slice(1, 4).join(',')));
-          li.onclick = () => go(h);
-          li.onkeydown = (k) => k.key === 'Enter' && go(h);
-          return li;
-        }),
-      );
+      results.replaceChildren(...hits.map(resultItem));
     } catch {
-      results.replaceChildren(el('li', { class: 'muted' }, 'Search failed — check your connection'));
+      results.replaceChildren(message('Search failed — check your connection'));
     }
   };
   input.addEventListener('keydown', (e) => e.key === 'Escape' && close());

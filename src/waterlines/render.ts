@@ -6,6 +6,14 @@ import { buildMaskStyle } from '../style/vintage';
 import type { WaterParams, WaterRequest, WaterResponse } from './distance.worker';
 import WaterWorker from './distance.worker?worker';
 
+export type Corners = [[number, number], [number, number], [number, number], [number, number]];
+
+const pending = new Map<number, (pixels: Uint8ClampedArray<ArrayBuffer>) => void>();
+let worker: Worker | undefined;
+let nextId = 1;
+
+const maskPixelRatio = (s: Settings) => Math.min(1, s.previewQuality);
+
 export function waterParams(s: Settings): WaterParams {
   const w = s.water;
   return {
@@ -26,7 +34,6 @@ export function waterParams(s: Settings): WaterParams {
   };
 }
 
-// How far offshore (CSS px) the rings reach; the mask must see that far past the edge.
 export function marginCss(s: Settings): number {
   const w = s.water;
   const g = Math.max(1, w.growth);
@@ -72,39 +79,45 @@ export function createMaskMap(container: HTMLElement, s: Settings, pixelRatio: n
   });
 }
 
-// One worker shared by the preview and exports; replies are matched by id.
-let worker: Worker | null = null;
-let nextId = 1;
-const pending = new Map<number, (pixels: Uint8ClampedArray) => void>();
+export function offscreenHost(size?: { width: number; height: number }): HTMLDivElement {
+  const el = document.createElement('div');
+  const px = size && { width: `${size.width}px`, height: `${size.height}px` };
+  Object.assign(el.style, { position: 'absolute', left: '-100000px', top: '0', ...px, visibility: 'hidden', pointerEvents: 'none' });
+  return document.body.appendChild(el);
+}
 
-export function engrave(req: Omit<WaterRequest, 'id'>): Promise<Uint8ClampedArray> {
-  if (!worker) {
-    worker = new WaterWorker();
-    worker.onmessage = (e: MessageEvent<WaterResponse>) => {
-      pending.get(e.data.id)?.(e.data.pixels);
-      pending.delete(e.data.id);
-    };
-  }
+export function paintPixels(canvas: HTMLCanvasElement, pixels: Uint8ClampedArray<ArrayBuffer>, width: number, height: number) {
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext('2d')!.putImageData(new ImageData(pixels, width, height), 0, 0);
+  return canvas;
+}
+
+function startWorker() {
+  const w = new WaterWorker();
+  w.onmessage = (e: MessageEvent<WaterResponse>) => {
+    pending.get(e.data.id)?.(e.data.pixels);
+    pending.delete(e.data.id);
+  };
+  return w;
+}
+
+export function engrave(req: Omit<WaterRequest, 'id'>): Promise<Uint8ClampedArray<ArrayBuffer>> {
+  const target = (worker ??= startWorker());
   const id = nextId++;
   return new Promise((resolve) => {
     pending.set(id, resolve);
-    worker!.postMessage({ ...req, id }, [req.mask.buffer]);
+    target.postMessage({ ...req, id }, [req.mask.buffer]);
   });
 }
 
-export type Corners = [[number, number], [number, number], [number, number], [number, number]];
-
-/** The four corners (TL, TR, BR, BL) of a map's viewport, as image-source coordinates. */
 export function viewportCorners(map: MLMap, w: number, h: number): Corners {
-  return ([[0, 0], [w, 0], [w, h], [0, h]] as const).map(([x, y]) => {
-    const c = map.unproject([x, y]);
-    return [c.lng, c.lat] as [number, number];
-  }) as Corners;
+  const corner = (x: number, y: number) => map.unproject([x, y]).toArray();
+  return [corner(0, 0), corner(w, 0), corner(w, h), corner(0, h)];
 }
 
-/** Keeps the water raster current: a hidden mask map follows the camera and is engraved after each move. */
 export class WaterPreview {
-  private maskHost: HTMLDivElement;
+  private maskHost = offscreenHost();
   private mask: MLMap;
   private canvas = document.createElement('canvas');
   private margin = 0;
@@ -118,31 +131,40 @@ export class WaterPreview {
     private getFrameOrigin: () => [number, number],
     private onImage: (url: string, corners: Corners) => void,
   ) {
-    this.maskHost = document.createElement('div');
-    Object.assign(this.maskHost.style, {
-      position: 'absolute',
-      left: '-100000px',
-      top: '0',
-      visibility: 'hidden',
-      pointerEvents: 'none',
-    });
-    document.body.appendChild(this.maskHost);
     this.sizeHost();
-    this.mask = createMaskMap(this.maskHost, getSettings(), Math.min(1, getSettings().previewQuality));
+    const s = getSettings();
+    this.mask = createMaskMap(this.maskHost, s, maskPixelRatio(s));
     this.syncCamera();
 
     main.on('move', () => this.syncCamera());
     main.on('moveend', () => this.schedule());
-    main.on('resize', () => this.resize());
+    main.on('resize', () => {
+      this.resizeMask();
+      this.schedule();
+    });
     this.mask.once('load', () => this.schedule(0));
   }
 
-  private sizeHost() {
+  update(maskChanged: boolean) {
     const s = this.getSettings();
-    this.margin = marginCss(s);
+    if (marginCss(s) !== this.margin) this.resizeMask();
+    if (maskChanged) this.mask.setStyle(buildMaskStyle(s));
+    const ratio = maskPixelRatio(s);
+    if (this.mask.getPixelRatio() !== ratio) this.mask.setPixelRatio(ratio);
+    this.schedule();
+  }
+
+  private sizeHost() {
+    this.margin = marginCss(this.getSettings());
     const c = this.main.getContainer();
     this.maskHost.style.width = `${c.clientWidth + 2 * this.margin}px`;
     this.maskHost.style.height = `${c.clientHeight + 2 * this.margin}px`;
+  }
+
+  private resizeMask() {
+    this.sizeHost();
+    this.mask.resize();
+    this.syncCamera();
   }
 
   private syncCamera() {
@@ -154,29 +176,7 @@ export class WaterPreview {
     });
   }
 
-  resize() {
-    this.sizeHost();
-    this.mask.resize();
-    this.syncCamera();
-    this.schedule();
-  }
-
-  /** Re-engrave after a settings change; maskChanged rebuilds the water mask style. */
-  update(maskChanged: boolean) {
-    const s = this.getSettings();
-    if (marginCss(s) !== this.margin) {
-      this.sizeHost();
-      this.mask.resize();
-      this.syncCamera();
-    }
-    if (maskChanged) this.mask.setStyle(buildMaskStyle(s));
-    // 1 mask px per CSS px is plenty: distances are interpolated.
-    const maskRatio = Math.min(1, s.previewQuality);
-    if (this.mask.getPixelRatio() !== maskRatio) this.mask.setPixelRatio(maskRatio);
-    this.schedule();
-  }
-
-  schedule(delay = 120) {
+  private schedule(delay = 120) {
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => this.render(), delay);
   }
@@ -188,13 +188,13 @@ export class WaterPreview {
 
     const s = this.getSettings();
     if (s.mode === 'original') return;
-    const c = this.main.getContainer();
+    const { clientWidth: width, clientHeight: height } = this.main.getContainer();
     const dpr = s.previewQuality;
-    const outW = Math.round(c.clientWidth * dpr);
-    const outH = Math.round(c.clientHeight * dpr);
-    const corners = viewportCorners(this.main, c.clientWidth, c.clientHeight);
+    const outW = Math.round(width * dpr);
+    const outH = Math.round(height * dpr);
+    const corners = viewportCorners(this.main, width, height);
     const { mask, w, h } = readMask(this.mask);
-    const maskRatio = w / (c.clientWidth + 2 * this.margin);
+    const maskRatio = w / (width + 2 * this.margin);
     const [fx, fy] = this.getFrameOrigin();
 
     const pixels = await engrave({
@@ -212,9 +212,7 @@ export class WaterPreview {
     });
     if (gen !== this.generation) return;
 
-    this.canvas.width = outW;
-    this.canvas.height = outH;
-    this.canvas.getContext('2d')!.putImageData(new ImageData(pixels as ImageDataArray, outW, outH), 0, 0);
+    paintPixels(this.canvas, pixels, outW, outH);
     const blob = await new Promise<Blob | null>((r) => this.canvas.toBlob(r, 'image/png'));
     if (!blob || gen !== this.generation) return;
     const url = URL.createObjectURL(blob);
