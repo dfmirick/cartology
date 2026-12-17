@@ -71,7 +71,8 @@ function kindFor(path: Path): ChangeKind {
   if (path === 'mode') return 'mode';
   if (path === 'previewQuality') return 'quality';
   if (path === 'water.inland') return 'mask';
-  if (path.startsWith('target.')) return 'target';
+  if (path === 'target.offset' || path === 'target.up' || path === 'target.right') return 'target';
+  if (path.startsWith('target.')) return 'frame'; // Place only and its options refit and redraw the map area
   if (path.startsWith('palette.') || path.startsWith('adjust.')) return 'palette';
   if (path.startsWith('water.')) return 'water';
   if (path.startsWith('layers.') || path.startsWith('labels.')) return 'style';

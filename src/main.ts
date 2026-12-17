@@ -12,7 +12,8 @@ import { registerTileProtocols } from './style/tiles';
 import { fitLabels } from './labels/fit';
 import { WaterPreview, type Corners } from './waterlines/render';
 import { drawGrain } from './paper';
-import { Panel, el, numberBox, row, selectBox, setPath, type ChangeKind, type Control, type Section } from './ui';
+import { Panel, el, numberBox, row, selectBox, setPath, type ChangeKind, type Control, type Hint, type Section } from './ui';
+import { drawLimits, fillFraction, limitsBounds, placeOnly, projectLimits } from './limits';
 import { ICONS, MATERIAL, icon, materialIcon } from './icons';
 import { FORMATS, download, maxCanvasDim, renderPoster } from './export';
 import { createSearch } from './search';
@@ -29,6 +30,7 @@ const paper = document.getElementById('paper')!;
 const grainCanvas = document.getElementById('grain') as HTMLCanvasElement;
 const frameEl = document.getElementById('frame')!;
 const decorCanvas = document.getElementById('decor') as HTMLCanvasElement;
+const limitsCanvas = document.getElementById('limits') as HTMLCanvasElement;
 
 // Fonts: bundled ones plus anything added from Google Fonts (public/fonts/fonts.json).
 let fonts = [...BUNDLED_FONTS];
@@ -189,6 +191,49 @@ async function drawPreviewDecor() {
   decorCanvas.getContext('2d')!.drawImage(c, 0, 0);
 }
 
+// Place only: in Preview everything past the searched place's limits is painted over (limits.ts), every frame
+// the map draws, so the edge follows it while it moves. `look` is E() as of the last change.
+let look = E();
+function drawPreviewLimits() {
+  const on = settings.mode === 'preview' && placeOnly(settings);
+  limitsCanvas.style.display = on ? '' : 'none';
+  if (!on) return;
+  const q = settings.previewQuality;
+  const w = Math.round(stage.clientWidth * q), h = Math.round(stage.clientHeight * q);
+  if (limitsCanvas.width !== w || limitsCanvas.height !== h) {
+    limitsCanvas.width = w;
+    limitsCanvas.height = h;
+    limitsCanvas.style.width = `${stage.clientWidth}px`;
+    limitsCanvas.style.height = `${stage.clientHeight}px`;
+  }
+  const ctx = limitsCanvas.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+  const { map: m, pxPerInch } = posterNow();
+  const rings = projectLimits(settings.target.limits, (at) => {
+    const p = map.project(at);
+    return [p.x * q, p.y * q];
+  });
+  drawLimits(ctx, rings, { x: m.x * q, y: m.y * q, width: m.width * q, height: m.height * q }, look, { pt: (pxPerInch * q) / 72, css: q });
+}
+map.on('render', drawPreviewLimits);
+
+/** Place only: fits the limits into the map area, Fit padding clear of its edges. False when there are no limits. */
+function fitPlace(animate = false) {
+  if (!placeOnly(settings)) return false;
+  const f = frameRect();
+  const k = settings.target.fitPadding / 100;
+  const px = f.width * k, py = f.height * k;
+  // As in search.ts, the padding confines the fit to the frame rather than the whole stage.
+  const padding = { top: f.y + py, left: f.x + px, bottom: stage.clientHeight - f.y - f.height + py, right: stage.clientWidth - f.x - f.width + px };
+  const cam = map.cameraForBounds(limitsBounds(settings.target.limits), { padding, bearing: 0 });
+  if (!cam) return false;
+  if (animate) map.flyTo({ ...cam, duration: 1400 });
+  else map.jumpTo(cam);
+  return true;
+}
+// Changes that move or resize the map area, after which Place only fits the limits to it again.
+const REFIT = /^(export\.(width|height|rotate)|poster\.margins\.|target\.(placeOnly|fitPadding)$)/;
+
 // --- water ----------------------------------------------------------------
 // isStyleLoaded() also waits for tiles, so the layer list is what tells us the style itself is ready.
 function syncWater() {
@@ -255,6 +300,8 @@ function apply(kind: ChangeKind | 'all' | 'init') {
   }
   if (!is('water', 'mask', 'grain', 'none')) drawPreviewDecor();
   if (is('style', 'palette', 'mode', 'quality', 'frame', 'all')) requestFit();
+  look = E();
+  drawPreviewLimits();
   if (kind !== 'init') persist();
 }
 
@@ -428,7 +475,7 @@ const search = createSearch(map, frameRect, stage, (name, at, zoom, limits) => {
   settings.labels.searchedName = name;
   settings.target.at = at;
   settings.target.limits = limits;
-  showTarget(zoom);
+  if (!fitPlace(true)) showTarget(zoom);
   panel.refresh();
   apply('style');
 });
@@ -793,6 +840,33 @@ const lettering = (k: PosterTextKey, min: number, max: number, step: number): Co
   ];
 };
 
+// Rotate's info icon turns yellow when the place would fill the map area clearly better the other way round.
+const turnAdvice = () => {
+  if (!placeOnly(settings)) return null;
+  const up = fillFraction(settings, false), turned = fillFraction(settings, true);
+  const t = settings.export.rotate;
+  return { now: t ? turned : up, other: t ? up : turned, hot: (t ? up : turned) > (t ? turned : up) * 1.15 };
+};
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+const rotateHint: Hint = {
+  hot: () => !!turnAdvice()?.hot,
+  act: () => {
+    settings.export.rotate = !settings.export.rotate;
+    panel.refresh();
+    apply('frame');
+    fitPlace();
+  },
+  text: () => {
+    const a = turnAdvice();
+    if (!a) return 'Turns the poster sideways, swapping width and height. With Place only on, this turns yellow when the place would fill more of the map the other way.';
+    const name = settings.labels.searchedName || 'The place';
+    const way = settings.export.rotate ? 'upright' : 'rotated';
+    return a.hot
+      ? `${name} fills ${pct(a.now)} of the map; ${way}, it would fill ${pct(a.other)}. Click to turn the poster.`
+      : `${name} fills ${pct(a.now)} of the map; ${way}, it would fill ${pct(a.other)}.`;
+  },
+};
+
 // --- sections ---------------------------------------------------------------------
 const unit = () => settings.export.unit;
 const POSTER = 'Poster', STYLE = 'Style';
@@ -805,7 +879,7 @@ const sections: Section[] = [
     controls: [
       { type: 'number', path: 'export.width', label: 'Width', step: 0.25, unit },
       { type: 'number', path: 'export.height', label: 'Height', step: 0.25, unit },
-      { type: 'toggle', path: 'export.rotate', label: 'Rotate' },
+      { type: 'toggle', path: 'export.rotate', label: 'Rotate', hint: rotateHint },
       { type: 'select', path: 'export.unit', label: 'Unit', options: [['in', 'Inches'], ['cm', 'Centimetres']] },
       { type: 'number', path: 'export.dpi', label: 'DPI', min: 36, max: 1200, step: 1 },
       { type: 'custom', render: zoomControl },
@@ -834,10 +908,35 @@ const sections: Section[] = [
       { type: 'color', path: 'poster.textColor', label: 'Border & text' },
       { type: 'note', text: 'Margins, border and text show in Preview and the export. Margins print plain white.' },
       { type: 'heading', text: 'Searched place' },
-      { type: 'toggle', path: 'target.offset', label: 'Offset from centre' },
-      { type: 'range', path: 'target.up', label: 'Up', min: -100, max: 100, step: 1, unit: '%' },
-      { type: 'range', path: 'target.right', label: 'Right', min: -100, max: 100, step: 1, unit: '%' },
-      { type: 'note', text: () => (settings.target.at ? 'Percent of the distance from the map centre to its edge. Negative values move it down or left.' : 'Search for a place first. It will then sit here instead of the centre.') },
+      { type: 'toggle', path: 'target.placeOnly', label: 'Place only' },
+      {
+        type: 'when',
+        mute: true,
+        test: () => settings.target.placeOnly,
+        controls: [
+          { type: 'select', path: 'target.edge', label: 'Edge', options: ['none', 'rule', 'rings', 'ghost'] },
+          { type: 'select', path: 'target.outside', label: 'Outside the limits', options: ['white', ['paper', 'Map paper']] },
+          { type: 'range', path: 'target.fitPadding', label: 'Fit padding', min: 0, max: 40, step: 1, unit: '%' },
+          {
+            type: 'note',
+            text: () =>
+              placeOnly(settings)
+                ? 'Fits the place’s limits to the map and draws nothing past them in Preview and the export. Labels outside are left out; the title carries the name. Rotate, under Size, turns yellow when the place would fit better turned.'
+                : 'Search for a town or city: Place only needs its boundary, and a searched point or road has none.',
+          },
+        ],
+      },
+      {
+        type: 'when',
+        mute: true,
+        test: () => !settings.target.placeOnly,
+        controls: [
+          { type: 'toggle', path: 'target.offset', label: 'Offset from centre' },
+          { type: 'range', path: 'target.up', label: 'Up', min: -100, max: 100, step: 1, unit: '%' },
+          { type: 'range', path: 'target.right', label: 'Right', min: -100, max: 100, step: 1, unit: '%' },
+          { type: 'note', text: () => (settings.target.at ? 'Percent of the distance from the map centre to its edge. Negative values move it down or left.' : 'Search for a place first. It will then sit here instead of the centre.') },
+        ],
+      },
     ],
   },
   {
@@ -1056,7 +1155,10 @@ const sections: Section[] = [
 const panel = new Panel(
   document.getElementById('panel-body')!,
   S,
-  (_path, kind) => apply(kind),
+  (path, kind) => {
+    apply(kind);
+    if (REFIT.test(path)) fitPlace();
+  },
   () => templateDefaults(settings.template),
   E,
 );

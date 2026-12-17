@@ -5,6 +5,7 @@ import type { Rect } from '../poster';
 import { POINT_LABEL_LAYERS, POI_TEXT_GAP, RUN_COUNT, textSizeAt } from '../style/vintage';
 import { cssFont, loadFonts } from '../fonts';
 import { capRuns, charScales, labelLook, type LabelKey } from './style';
+import { insideLimits, placeOnly, projectLimits } from '../limits';
 import type { LabelCase } from '../settings';
 
 // Turns MapLibre's placed point labels into the GeoJSON drawn by the "-fit" copy
@@ -214,6 +215,11 @@ export async function fitLabels(map: MLMap, frame: Rect, s: Settings, nudge = tr
   // ax: offset from the anchor to the label box centre (POI text sits right of its dot).
   const items: { f: MapGeoJSONFeature; box: Box; priority: number; l: Lettering; ax: number }[] = [];
   const searched = s.labels.searchedName.trim().toLowerCase();
+  // Place only, in Preview and the export: only labels wholly inside the limits, as nothing past them is drawn.
+  const limits = nudge && placeOnly(s) ? projectLimits(s.target.limits, (at) => {
+    const q = map.project(at);
+    return [q.x, q.y];
+  }) : null;
   for (const f of raw) {
     if (f.geometry.type !== 'Point') continue;
     const text = String(f.properties['name:en'] ?? f.properties['name:latin'] ?? f.properties.name ?? '');
@@ -237,6 +243,12 @@ export async function fitLabels(map: MLMap, frame: Rect, s: Settings, nudge = tr
     const ax = f.layer.id === 'label-poi' && s.labels.poiMarker ? POI_TEXT_GAP * size + w / 2 : 0;
     const cx = p.x + ax;
     const box: Box = [cx - w / 2 - halo, p.y - h / 2 - halo - bend, cx + w / 2 + halo, p.y + h / 2 + halo + bend];
+    if (limits) {
+      if (isSearched) continue; // the title carries its name
+      const [x0, y0, x1, y1] = box;
+      const probes = [[x0, y0], [x1, y0], [x0, y1], [x1, y1], [cx, p.y]];
+      if (!probes.every(([x, y]) => insideLimits(limits, x, y))) continue;
+    }
     const rank = Number(f.properties.rank ?? 99);
     const priority = isSearched ? -1 : POINT_LABEL_LAYERS.indexOf(f.layer.id) * 1000 + rank;
     const l: Lettering = { text, font, size, ls: spacing, case: look.case, underline: look.underline, lines, left: ax !== 0 };

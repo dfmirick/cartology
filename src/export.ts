@@ -1,6 +1,7 @@
 import * as maplibregl from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
 import { exportPixels, posterSize, type ExportFormat, type Settings } from './settings';
+import { drawLimits, placeOnly, projectLimits, traceLimits, type Ring } from './limits';
 import { effective } from './colors';
 import { buildStyle, EMPTY_FC, ORIGINAL_STYLE_URL } from './style/vintage';
 import { attachPatterns } from './style/patterns';
@@ -98,6 +99,16 @@ export async function renderPoster(settings: Settings, layout: PosterLayout, onP
   }
   await waitIdle(map);
   ctx.drawImage(map.getCanvas(), ox, oy, mapW, mapH);
+  // Place only: paint over everything past the limits, as the preview does.
+  let limits: Ring[] | null = null;
+  if (!original && placeOnly(s)) {
+    const kx = mapW / cssW, ky = mapH / cssH;
+    limits = projectLimits(s.target.limits, (at) => {
+      const p = map.project(at);
+      return [ox + p.x * kx, oy + p.y * ky];
+    });
+    drawLimits(ctx, limits, { x: ox, y: oy, width: mapW, height: mapH }, s, { pt: (layout.pxPerInch * ratio) / 72, css: ratio });
+  }
   map.remove();
   host.remove();
   if (water) water.width = water.height = 0;
@@ -105,11 +116,16 @@ export async function renderPoster(settings: Settings, layout: PosterLayout, onP
   onProgress('Finishing…');
   if (!original) {
     await drawDecor(ctx, s, { x: 0, y: 0, width: outW, height: outH }, { x: ox, y: oy, width: mapW, height: mapH }, layout.pxPerInch * ratio);
-    // Grain on the map only; the margins stay flat so prints have a clean edge.
+    // Grain on the map only; the margins (and with Place only, everything past the limits) stay flat so prints have a clean edge.
     ctx.save();
     ctx.beginPath();
     ctx.rect(ox, oy, mapW, mapH);
     ctx.clip();
+    if (limits) {
+      ctx.beginPath();
+      traceLimits(ctx, limits);
+      ctx.clip('evenodd');
+    }
     drawGrain(ctx, outW, outH, ratio, s);
     ctx.restore();
   }

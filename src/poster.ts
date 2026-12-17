@@ -143,11 +143,13 @@ export async function drawDecor(ctx: CanvasRenderingContext2D, s: Settings, post
   ctx.strokeStyle = P.textColor;
   const bw = Math.max(0.5, pt(P.borderWidth));
   const borderOut = P.border === 'double' ? bw * 6.5 : P.border === 'single' ? bw : 0;
-  if (P.border !== 'none') {
+  // Place only draws its own edge along the limits (limits.ts) instead of a rule round the map area.
+  const neatline = !(s.target.placeOnly && s.target.limits.length);
+  if (P.border !== 'none' && neatline) {
     ctx.lineWidth = bw;
     ctx.strokeRect(map.x - bw / 2, map.y - bw / 2, map.width + bw, map.height + bw);
   }
-  if (P.border === 'double') {
+  if (P.border === 'double' && neatline) {
     const gap = bw * 4;
     ctx.lineWidth = bw * 2.5;
     ctx.strokeRect(map.x - gap - bw * 1.25, map.y - gap - bw * 1.25, map.width + 2 * gap + bw * 2.5, map.height + 2 * gap + bw * 2.5);

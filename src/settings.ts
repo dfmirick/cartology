@@ -166,6 +166,9 @@ export type Mode = 'original' | 'vintage' | 'preview';
 
 export type ExportFormat = 'png' | 'jpeg' | 'pdf';
 
+/** How Place only draws the line where the map stops: nothing, the neatline's double rule, the water's rings, or the neighbours faded. */
+export type LimitsEdge = 'none' | 'rule' | 'rings' | 'ghost';
+
 export interface Settings {
   mode: Mode;
   previewQuality: Quality; // on-screen pixel ratio; exports always render at full size
@@ -243,6 +246,11 @@ export interface Settings {
     right: number;
     at: [number, number] | null; // last searched place
     limits: number[][][][]; // its boundary as MultiPolygon coordinates, if it has one
+    // Place only: the map is fitted to the limits and nothing past them is drawn (limits.ts).
+    placeOnly: boolean;
+    edge: LimitsEdge;
+    outside: 'white' | 'paper'; // what fills the map area past the limits
+    fitPadding: number; // % of the map area kept clear around the limits
   };
   view: {
     center: [number, number];
@@ -656,7 +664,7 @@ export const DEFAULTS: Settings = {
     credits: { ...FOOTER_TEXT, offset: 9 },
     date: { ...FOOTER_TEXT, offset: 9 },
   },
-  target: { offset: false, up: 33, right: 0, at: null, limits: [] },
+  target: { offset: false, up: 33, right: 0, at: null, limits: [], placeOnly: false, edge: 'rule', outside: 'white', fitPadding: 5 },
   view: {
     center: [-71.03, 42.33],
     zoom: 11.2,
