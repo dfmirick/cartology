@@ -4,7 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import type { FeatureCollection } from 'geojson';
 import { TEMPLATES, applyTemplate, closestTemplate, startSettings, templateColours, templateDefaults } from './templates';
-import { BUNDLED_FONTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type Mode, type PoiGroup, type PosterTextKey, type Settings } from './settings';
+import { BUNDLED_FONTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, posterSize, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type ExportFormat, type Mode, type PoiGroup, type PosterTextKey, type Settings } from './settings';
 import { effective } from './colors';
 import { buildStyle, EMPTY_FC, ORIGINAL_STYLE_URL, type StyleExtras } from './style/vintage';
 import { attachPatterns } from './style/patterns';
@@ -14,7 +14,7 @@ import { WaterPreview, type Corners } from './waterlines/render';
 import { drawGrain } from './paper';
 import { Panel, el, numberBox, row, selectBox, setPath, type ChangeKind, type Control, type Section } from './ui';
 import { ICONS, MATERIAL, icon, materialIcon } from './icons';
-import { download, maxCanvasDim, renderPoster } from './export';
+import { FORMATS, download, maxCanvasDim, renderPoster } from './export';
 import { createSearch } from './search';
 import { posterLayout, drawDecor, currentMonthYear, DEFAULT_ATTRIBUTION, type Rect } from './poster';
 import { createFontPicker } from './fontpicker';
@@ -609,7 +609,18 @@ syncSave();
 const importBtn = el('button', { type: 'button', class: 'foot-btn', title: 'Import a saved config (JSON)', 'aria-label': 'Import a saved config' }, materialIcon(MATERIAL.upload)) as HTMLButtonElement;
 importBtn.onclick = () => jsonFile.click();
 
-const exp = split(true, 'Export format', () => []);
+const FORMAT_IDS = Object.keys(FORMATS) as ExportFormat[];
+const exp = split(true, 'Export format', () =>
+  FORMAT_IDS.map((f) => ({
+    label: FORMATS[f].label,
+    checked: settings.export.format === f,
+    run: () => {
+      settings.export.format = f;
+      persist();
+      updateExportInfo();
+    },
+  })),
+);
 const maxDim = maxCanvasDim();
 let exporting = false;
 
@@ -617,7 +628,7 @@ function updateExportInfo() {
   const { width, height } = exportPixels(settings);
   const over = width > maxDim || height > maxDim;
   exp.main.textContent = 'Export';
-  exp.main.title = 'Export as PNG';
+  exp.main.title = `Export as ${FORMATS[settings.export.format].label}`;
   exp.main.disabled = over || exporting;
   exportWarn = over ? `${width} × ${height} px is over this GPU’s ${maxDim} px limit; lower the size or DPI.` : '';
   showStatus();
@@ -638,8 +649,8 @@ exp.main.onclick = async () => {
     const view = { ...settings.view, center: [c.lng, c.lat] as [number, number] };
     const blob = await renderPoster({ ...settings, view }, layout, (m) => ((exportMsg = m), showStatus()), labels);
     const { width, height } = exportPixels(settings);
-    const e = settings.export;
-    download(blob, `map-${e.width}x${e.height}${e.unit}-${e.dpi}dpi-${width}x${height}.png`);
+    const e = { ...settings.export, ...posterSize(settings) };
+    download(blob, `map-${e.width}x${e.height}${e.unit}-${e.dpi}dpi-${width}x${height}.${FORMATS[e.format].ext}`);
     exportMsg = `Done in ${((performance.now() - t0) / 1000).toFixed(1)} s (${(blob.size / 1e6).toFixed(1)} MB)`;
   } catch (err) {
     console.error(err);
@@ -794,6 +805,7 @@ const sections: Section[] = [
     controls: [
       { type: 'number', path: 'export.width', label: 'Width', step: 0.25, unit },
       { type: 'number', path: 'export.height', label: 'Height', step: 0.25, unit },
+      { type: 'toggle', path: 'export.rotate', label: 'Rotate' },
       { type: 'select', path: 'export.unit', label: 'Unit', options: [['in', 'Inches'], ['cm', 'Centimetres']] },
       { type: 'number', path: 'export.dpi', label: 'DPI', min: 36, max: 1200, step: 1 },
       { type: 'custom', render: zoomControl },
@@ -802,7 +814,8 @@ const sections: Section[] = [
         type: 'note',
         text: () => {
           const { width, height } = exportPixels(settings);
-          return `Exports at ${width} × ${height} px (${((width * height) / 1e6).toFixed(1)} MP) whatever the preview resolution.`;
+          const turned = settings.export.rotate ? ' Rotated, so width and height are swapped.' : '';
+          return `Exports at ${width} × ${height} px (${((width * height) / 1e6).toFixed(1)} MP) whatever the preview resolution.${turned}`;
         },
       },
     ],

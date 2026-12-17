@@ -1,4 +1,4 @@
-import { TEXT_SIZE, type LabelCase, type PosterLettering, type PosterTextKey, type Settings } from './settings';
+import { TEXT_SIZE, posterSize, type LabelCase, type PosterLettering, type PosterTextKey, type Settings } from './settings';
 import { cssFont, faceFor, loadFonts } from './fonts';
 import { cased, charScales } from './labels/style';
 
@@ -16,7 +16,7 @@ export interface PosterLayout {
 /** Fits the poster into the stage with the map area centred, so the map centre is the stage centre. */
 export function posterLayout(s: Settings, stageW: number, stageH: number, pad = 36): PosterLayout {
   const m = s.poster.margins;
-  const W = s.export.width, H = s.export.height;
+  const { width: W, height: H } = posterSize(s);
   const l = Math.min(m.left, W * 0.45), r = Math.min(m.right, W * 0.45);
   const t = Math.min(m.top, H * 0.45), b = Math.min(m.bottom, H * 0.45);
   const mapW = W - l - r, mapH = H - t - b;

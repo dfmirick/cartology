@@ -1,6 +1,6 @@
 import * as maplibregl from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
-import { exportPixels, type Settings } from './settings';
+import { exportPixels, posterSize, type ExportFormat, type Settings } from './settings';
 import { effective } from './colors';
 import { buildStyle, EMPTY_FC, ORIGINAL_STYLE_URL } from './style/vintage';
 import { attachPatterns } from './style/patterns';
@@ -114,8 +114,57 @@ export async function renderPoster(settings: Settings, layout: PosterLayout, onP
     ctx.restore();
   }
 
-  onProgress('Encoding PNG…');
-  return new Promise((resolve, reject) => out.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG encoding failed'))), 'image/png'));
+  const format = s.export.format;
+  onProgress(`Encoding ${FORMATS[format].label}…`);
+  const blob = await new Promise<Blob>((resolve, reject) =>
+    out.toBlob((b) => (b ? resolve(b) : reject(new Error(`${FORMATS[format].label} encoding failed`))), format === 'png' ? 'image/png' : 'image/jpeg', 0.92),
+  );
+  out.width = out.height = 0;
+  if (format !== 'pdf') return blob;
+  const unitPt = s.export.unit === 'in' ? 72 : 72 / 2.54;
+  const size = posterSize(s);
+  return jpegToPdf(new Uint8Array(await blob.arrayBuffer()), outW, outH, size.width * unitPt, size.height * unitPt);
+}
+
+export const FORMATS: Record<ExportFormat, { label: string; ext: string }> = {
+  png: { label: 'PNG', ext: 'png' },
+  jpeg: { label: 'JPEG', ext: 'jpg' },
+  pdf: { label: 'PDF', ext: 'pdf' },
+};
+
+/** A one-page PDF of the print size (in points) holding the JPEG as is. */
+function jpegToPdf(jpeg: Uint8Array, pxW: number, pxH: number, ptW: number, ptH: number): Blob {
+  const w = ptW.toFixed(2), h = ptH.toFixed(2);
+  const draw = `q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`;
+  const enc = new TextEncoder();
+  const parts: (string | Uint8Array)[] = [];
+  const offsets: number[] = [];
+  let size = 0;
+  const put = (x: string | Uint8Array) => {
+    const b = typeof x === 'string' ? enc.encode(x) : x;
+    parts.push(b);
+    size += b.length;
+  };
+  const obj = (n: number, body: string, stream?: Uint8Array) => {
+    offsets[n] = size;
+    put(`${n} 0 obj\n${body}\n`);
+    if (stream) {
+      put('stream\n');
+      put(stream);
+      put('\nendstream\n');
+    }
+    put('endobj\n');
+  };
+  put('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>`);
+  obj(4, `<< /Length ${draw.length} >>`, enc.encode(draw));
+  obj(5, `<< /Type /XObject /Subtype /Image /Width ${pxW} /Height ${pxH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>`, jpeg);
+  const xref = size;
+  put(`xref\n0 6\n0000000000 65535 f \n${offsets.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`);
+  put(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts as BlobPart[], { type: 'application/pdf' });
 }
 
 export function download(blob: Blob, filename: string) {

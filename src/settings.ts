@@ -164,6 +164,8 @@ export type Quality = 0.5 | 0.75 | 1 | 2;
 /** original: stock OpenFreeMap style; vintage: our style, whole map; preview: the poster as exported. */
 export type Mode = 'original' | 'vintage' | 'preview';
 
+export type ExportFormat = 'png' | 'jpeg' | 'pdf';
+
 export interface Settings {
   mode: Mode;
   previewQuality: Quality; // on-screen pixel ratio; exports always render at full size
@@ -216,7 +218,8 @@ export interface Settings {
     height: number;
     unit: 'in' | 'cm';
     dpi: number;
-
+    format: ExportFormat;
+    rotate: boolean; // turns the poster sideways: width and height swap
   };
   /** Margins and their text (poster.ts); lengths in the export unit, sizes in points. */
   poster: {
@@ -635,7 +638,8 @@ export const DEFAULTS: Settings = {
     height: 24,
     unit: 'in',
     dpi: 300,
-
+    format: 'png',
+    rotate: false,
   },
   poster: {
     margins: { top: 2.6, bottom: 1.2, left: 1.2, right: 1.2 },
@@ -805,10 +809,16 @@ export function savePresets(p: Record<string, Settings>) {
   } catch {}
 }
 
+/** The poster's width and height in the export unit: swapped while it is rotated. */
+export function posterSize(s: Settings) {
+  return s.export.rotate ? { width: s.export.height, height: s.export.width } : { width: s.export.width, height: s.export.height };
+}
+
 export function exportPixels(s: Settings) {
   const perUnit = s.export.unit === 'in' ? s.export.dpi : s.export.dpi / 2.54;
+  const { width, height } = posterSize(s);
   return {
-    width: Math.round(s.export.width * perUnit),
-    height: Math.round(s.export.height * perUnit),
+    width: Math.round(width * perUnit),
+    height: Math.round(height * perUnit),
   };
 }
