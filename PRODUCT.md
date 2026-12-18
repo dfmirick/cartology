@@ -20,7 +20,7 @@ The look is modelled on the 1875 *Map of Boston* (NYPL Digital Collections): sep
 
 ## Operating Context
 
-Search a place, pick a view (Original, Styled, Preview), set poster size, margins, border, title and credits, then style the map from the bottom layer up: background colour and paper grain, water with shoreline rings and streams, land areas, buildings, roads, borders, labels. Built-in templates (Boston 1875, Admiralty Chart, Blueprint, Hand-tinted Atlas, Ink Trace, Town Plan) restyle the map while keeping place, size and title. Presets save to the browser or download as JSON. Export renders the full print size, e.g. 18×24 in at 300 DPI.
+Search a place, pick a view (Original, Styled, Preview), set poster size, margins, border, title and credits, then style the map from the bottom layer up: background colour and paper grain, water with shoreline rings and streams, land areas, buildings, roads, borders, labels. Built-in templates (Boston 1875, Admiralty Chart, Blueprint, Hand-tinted Atlas, Ink Trace) restyle the map while keeping place, size and title, and an Upload tile loads a custom template from a JSON file. Presets save to the browser or download as JSON. Export renders the full print size, e.g. 18×24 in at 300 DPI.
 
 ## Capabilities and Constraints
 
@@ -33,7 +33,7 @@ Search a place, pick a view (Original, Styled, Preview), set poster size, margin
 
 ## Brand Commitments
 
-Name shown in the app: "Map Art". The repository is "Poster Illustrator". Whether the interface chrome itself carries the period look or stays neutral is an open decision being explored in mockups.
+Name shown in the app and used for the repository: "Cartology". Whether the interface chrome itself carries the period look or stays neutral is an open decision being explored in mockups.
 
 ## Evidence on Hand
 
