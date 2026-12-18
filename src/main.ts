@@ -993,7 +993,7 @@ const sections: Section[] = [
         show: 'poster.credits.show',
         controls: [
           { type: 'text', path: 'poster.credits.text', label: 'Text', placeholder: DEFAULT_ATTRIBUTION },
-          { type: 'note', text: 'Leave empty for the default credit, which follows each project’s print guidelines. It names OpenStreetMap with its ODbL licence and the printed URL, and “© OpenMapTiles” with openmaptiles.org. A custom credit should keep those parts and stay legible (about 8 pt or larger).' },
+          { type: 'note', text: 'Leave empty for the default credit, which follows each project’s print guidelines. It credits OpenStreetMap contributors with openstreetmap.org/copyright, which carries the licence, plus “© OpenMapTiles” and OpenFreeMap. A custom credit should keep those parts and stay legible (about 8 pt or larger).' },
           ...lettering('credits', 5, 60, 0.5),
           { type: 'range', path: 'poster.credits.offset', label: 'Gap below map', min: 0, max: 144, step: 1, unit: 'pt' },
         ],

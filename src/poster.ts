@@ -22,7 +22,7 @@ interface Lettering {
 }
 
 export const DEFAULT_ATTRIBUTION =
-  'Map data © OpenStreetMap contributors, ODbL · openstreetmap.org/copyright · © OpenMapTiles · openmaptiles.org · Tiles by OpenFreeMap';
+  '© OpenStreetMap contributors · openstreetmap.org/copyright · © OpenMapTiles · OpenFreeMap';
 
 const POSTER_TEXTS: PosterTextKey[] = ['title', 'subtitle', 'credits', 'date'];
 const MAX_MARGIN_SHARE = 0.45;
