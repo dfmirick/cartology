@@ -4,7 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import type { FeatureCollection } from 'geojson';
 import { TEMPLATES, applyTemplate, closestTemplate, startSettings, templateColours, templateDefaults } from './templates';
-import { BUNDLED_FONTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, posterSize, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type ExportFormat, type Mode, type PosterTextKey, type Settings } from './settings';
+import { BUNDLED_FONTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, posterSize, hasSavedSettings, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type ExportFormat, type Mode, type PosterTextKey, type Settings } from './settings';
 import { effective } from './colors';
 import { buildStyle, EMPTY_FC, FORCE_PATHS, forced, forceDataZoom, forceFloor, unforcedZoom, ORIGINAL_STYLE_URL, type FloorPath, type ForcePath, type StyleExtras } from './style/vintage';
 import { attachPatterns } from './style/patterns';
@@ -16,11 +16,13 @@ import { Panel, el, numberBox, row, selectBox, setPath, type ChangeKind, type Co
 import { drawLimits, fillFraction, limitsBounds, placeOnly, projectLimits } from './limits';
 import { ICONS, icon } from './icons';
 import { FORMATS, download, maxCanvasDim, overGpuLimit, renderPoster } from './export';
-import { createSearch } from './search';
+import { createSearch, placeZoom } from './search';
+import { START_PLACE } from './start-place';
 import { posterLayout, drawDecor, currentMonthYear, DEFAULT_ATTRIBUTION, type Rect } from './poster';
 import { createFontPicker } from './fontpicker';
 import { families, loadFonts, parseFace, setFaces } from './fonts';
 
+const firstVisit = !hasSavedSettings();
 let settings: Settings = loadSettings(startSettings());
 if (!TEMPLATES[settings.template]) settings.template = closestTemplate(settings);
 const effectiveSettings = () => effective(settings);
@@ -270,7 +272,7 @@ function fitPlace(animate = false) {
   return true;
 }
 
-function showTarget(zoom?: number) {
+function showTarget(zoom?: number, animate = true) {
   const t = settings.target;
   if (!t.at) return;
   const f = frameRect();
@@ -278,7 +280,7 @@ function showTarget(zoom?: number) {
   const fx = cx - stage.clientWidth / 2, fy = cy - stage.clientHeight / 2;
   const offset: [number, number] = t.offset ? [fx + (t.right / 100) * (f.width / 2), fy + (-t.up / 100) * (f.height / 2)] : [fx, fy];
   if (zoom === undefined) map.easeTo({ center: t.at, offset, duration: 0 });
-  else map.flyTo({ center: t.at, zoom, offset, bearing: map.getBearing(), duration: FLIGHT_MS });
+  else map.flyTo({ center: t.at, zoom, offset, bearing: map.getBearing(), duration: animate ? FLIGHT_MS : 0 });
 }
 
 function syncWater() {
@@ -515,7 +517,7 @@ const search = createSearch(map, frameRect, stage, (name, at, zoom, limits) => {
   if (!fitPlace(true)) showTarget(zoom);
   panel.refresh();
   apply('style');
-});
+}, firstVisit ? START_PLACE.query : '');
 
 const MODES: [Mode, string, string][] = [
   ['original', 'Original', 'OpenFreeMap’s standard style, without any of the settings below'],
@@ -1222,3 +1224,5 @@ const panel = new Panel(
 panel.build(sections);
 syncTemplates();
 apply('init');
+// A first visit opens framed on the start place, exactly as a search for it would leave the map.
+if (firstVisit && !fitPlace()) showTarget(placeZoom(map, frameRect(), stage, START_PLACE.bounds), false);

@@ -1,4 +1,5 @@
 import { DEFAULTS, THEMES, applyTheme, merge, type AreaStyle, type DeepPartial, type Layers, type PosterLettering, type PosterText, type Settings, type Theme } from './settings';
+import { START_PLACE } from './start-place';
 
 interface Template {
   description: string;
@@ -47,8 +48,6 @@ export const TEMPLATES: Record<string, Template> = {
         style: { font: 'IM Fell English', bold: false, case: 'title', letterSpacing: 0.08 },
         water: { size: 17 },
         island: { size: 12 },
-        village: { show: false },
-        poi: { show: false },
       },
       paper: { grain: 0.35 },
       poster: {
@@ -179,8 +178,14 @@ export function templateDefaults(name: string): Settings {
   return settings;
 }
 
+/** A new visitor's settings: the start template, opened on the start place as if it had just been searched. */
 export function startSettings(): Settings {
-  return structuredClone(templateDefaults(START_TEMPLATE));
+  const settings = structuredClone(templateDefaults(START_TEMPLATE));
+  settings.labels.searchedName = START_PLACE.name;
+  settings.target.at = [...START_PLACE.at];
+  settings.target.limits = structuredClone(START_PLACE.limits);
+  settings.view.center = [...START_PLACE.at];
+  return settings;
 }
 
 export function templateColours(name: string): { paper: string; water: string; ink: string } {

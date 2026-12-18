@@ -600,12 +600,12 @@ export const DEFAULTS: Settings = {
     capital: label(true, 3),
     city: label(true, 4),
     town: label(true, 7),
-    village: label(true, 9),
-    suburb: label(true, 11),
-    water: label(true, 0, ITALIC),
+    village: label(false, 9),
+    suburb: label(false, 11),
+    water: label(false, 0, ITALIC),
     street: label(false, 13, { font: 'IM Fell DW Pica', bold: false, case: 'title' }),
-    island: label(true, 10, ITALIC),
-    peak: label(true, 11, { ...ITALIC, case: 'title' }),
+    island: label(false, 10, ITALIC),
+    peak: label(false, 11, { ...ITALIC, case: 'title' }),
     poi: label(false, 14, { ...ITALIC, case: 'title' }),
     poiMarker: true,
     poiGroups: { education: true, health: true, worship: true, civic: true, culture: true, parks: false, transport: true, commerce: false },
@@ -735,6 +735,14 @@ function upgrade(saved: any) {
 export function withDefaults(partial: unknown): Settings {
   upgrade(partial);
   return merge(structuredClone(DEFAULTS), partial);
+}
+
+export function hasSavedSettings(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
 }
 
 export function loadSettings(start: Settings = DEFAULTS): Settings {
