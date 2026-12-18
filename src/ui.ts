@@ -43,6 +43,7 @@ export interface ForceInfo {
   note: Text;
   off: () => string | null;
   restore: () => void;
+  present: () => number | null;
 }
 
 export interface Section {
@@ -488,7 +489,15 @@ export class Panel {
         return { hot: !!off, text: off ?? textOf(info.note) };
       },
     );
-    return row(label, this.resetButton(`${path}.force`, label), el('span', { class: 'ctl-check' }, button, this.check(`${path}.force`, label)));
+    const check = this.check(`${path}.force`, label);
+    const box = el('span', { class: 'ctl-check' }, button, check);
+    this.keepInSync(() => {
+      const from = this.get(`${path}.force`) ? null : info.present();
+      check.disabled = from !== null;
+      box.classList.toggle('present', from !== null);
+      check.title = from === null ? '' : from > 0 ? `Already showing at this zoom, from zoom ${from}. Zoom out past that to force them.` : 'Already showing at every zoom. Raise Min zoom to need this.';
+    });
+    return row(label, this.resetButton(`${path}.force`, label), box);
   }
 
   private infoButton(act: () => void, state: () => { hot: boolean; text: string }) {

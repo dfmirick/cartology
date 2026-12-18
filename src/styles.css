@@ -727,6 +727,17 @@ button.box:focus-visible {
   border-color: var(--edge-hover);
   background-color: var(--hover);
 }
+.check:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.check:disabled:hover {
+  border-color: var(--edge);
+  background-color: var(--field);
+}
+.ctl-check.present .force-info {
+  opacity: 0.2;
+}
 .check:indeterminate {
   border-color: var(--ink);
   background-color: var(--ink);

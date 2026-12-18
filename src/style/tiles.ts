@@ -2,7 +2,7 @@ import * as maplibregl from 'maplibre-gl';
 import { VectorTile, type VectorTileLayer } from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 
-export type MergedKind = 'buildings' | 'roads' | 'streets' | 'detail';
+export type MergedKind = 'buildings' | 'roads' | 'aeroway' | 'boundary' | 'streets' | 'detail';
 type Pt = [number, number];
 type Value = string | number | boolean;
 type Feat = { type: 1 | 2 | 3; parts: Pt[][]; props?: Record<string, Value> };
@@ -210,6 +210,42 @@ const MERGERS: Record<MergedKind, Merger> = {
           .map(toParent)
           .filter((p) => p.length > 1);
         if (parts.length) out.transportation.push({ type: 2, parts, props: pick(f.properties, ['class', 'subclass', 'brunnel', 'service', 'ramp']) });
+      }
+    },
+  },
+  aeroway: {
+    layers: ['aeroway'],
+    merge(src, toParent, out) {
+      const layer = src.aeroway;
+      if (!layer) return;
+      const scale = MAPLIBRE_EXTENT / layer.extent;
+      for (let i = 0; i < layer.length; i++) {
+        const f = layer.feature(i);
+        if (f.type !== 2 || f.properties.class !== 'runway') continue;
+        const parts = f
+          .loadGeometry()
+          .flatMap((line) => clipLine(scaled(line, scale), MAPLIBRE_EXTENT))
+          .map(toParent)
+          .filter((p) => p.length > 1);
+        if (parts.length) out.aeroway.push({ type: 2, parts, props: pick(f.properties, ['class']) });
+      }
+    },
+  },
+  boundary: {
+    layers: ['boundary'],
+    merge(src, toParent, out) {
+      const layer = src.boundary;
+      if (!layer) return;
+      const scale = MAPLIBRE_EXTENT / layer.extent;
+      for (let i = 0; i < layer.length; i++) {
+        const f = layer.feature(i);
+        if (f.type !== 2) continue;
+        const parts = f
+          .loadGeometry()
+          .flatMap((line) => clipLine(scaled(line, scale), MAPLIBRE_EXTENT))
+          .map(toParent)
+          .filter((p) => p.length > 1);
+        if (parts.length) out.boundary.push({ type: 2, parts, props: pick(f.properties, ['admin_level', 'maritime', 'disputed']) });
       }
     },
   },

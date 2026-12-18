@@ -6,7 +6,7 @@ import type { FeatureCollection } from 'geojson';
 import { TEMPLATES, applyTemplate, closestTemplate, startSettings, templateColours, templateDefaults } from './templates';
 import { BUNDLED_FONTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, posterSize, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type ExportFormat, type Mode, type PosterTextKey, type Settings } from './settings';
 import { effective } from './colors';
-import { buildStyle, EMPTY_FC, FORCE_PATHS, forced, forceDataZoom, forceFloor, ORIGINAL_STYLE_URL, type ForcePath, type StyleExtras } from './style/vintage';
+import { buildStyle, EMPTY_FC, FORCE_PATHS, forced, forceDataZoom, forceFloor, unforcedZoom, ORIGINAL_STYLE_URL, type FloorPath, type ForcePath, type StyleExtras } from './style/vintage';
 import { attachPatterns } from './style/patterns';
 import { registerTileProtocols } from './style/tiles';
 import { fitLabels } from './labels/fit';
@@ -864,13 +864,21 @@ function enforceForceFloors() {
   return true;
 }
 
-const forceInfo = (p: ForcePath): ForceInfo => ({
+const present = (p: ForcePath) => () => {
+  const from = unforcedZoom(settings, p);
+  return map.getZoom() >= from ? from : null;
+};
+
+const minzoomForceInfo = (p: 'layers.bridge' | 'layers.boundary', note: string): ForceInfo => ({ note, off: () => null, restore: () => {}, present: present(p) });
+
+const forceInfo = (p: FloorPath): ForceInfo => ({
   note: () => {
     const floor = forceFloor(settings, p);
     const near = forced(settings, p).force && map.getZoom() < floor + 1 ? ` The map is at ${map.getZoom().toFixed(1)}, close to that limit.` : '';
     return `Keeps them showing when zoomed out, from zoom-${forceDataZoom(settings, p)} data, whatever Min zoom says. Works down to zoom ${floor}; zooming out further turns it off.${near} Slower when zoomed out.`;
   },
   off: () => (forced(settings, p).force ? null : (forcedOff.get(p) ?? null)),
+  present: present(p),
   restore: () => {
     forcedOff.delete(p);
     const turnOn = () => {
@@ -985,7 +993,7 @@ const sections: Section[] = [
         show: 'poster.credits.show',
         controls: [
           { type: 'text', path: 'poster.credits.text', label: 'Text', placeholder: DEFAULT_ATTRIBUTION },
-          { type: 'note', text: 'Leave empty for the default credit, which follows each project’s print guidelines. It names OpenStreetMap with its ODbL licence and the printed URL, and “© OpenMapTiles” with openmaptiles.org. A custom credit should keep those parts and stay legible (about 8 pt or larger).' },
+          { type: 'note', text: 'Leave empty for the default credit, which follows each project’s print guidelines. It credits OpenStreetMap contributors with openstreetmap.org/copyright, which carries the licence, plus “© OpenMapTiles” and OpenFreeMap. A custom credit should keep those parts and stay legible (about 8 pt or larger).' },
           ...lettering('credits', 5, 60, 0.5),
           { type: 'range', path: 'poster.credits.offset', label: 'Gap below map', min: 0, max: 144, step: 1, unit: 'pt' },
         ],
@@ -1148,10 +1156,10 @@ const sections: Section[] = [
       { type: 'line', path: 'layers.minor', label: 'Residential streets', force: forceInfo('layers.minor') },
       { type: 'line', path: 'layers.service', label: 'Service roads', force: forceInfo('layers.service'), extras: [{ type: 'toggle', path: 'layers.service.driveways', label: 'Driveways & aisles' }] },
       { type: 'line', path: 'layers.path', label: 'Paths & tracks', force: forceInfo('layers.path') },
-      { type: 'line', path: 'layers.bridge', label: 'Bridge rules' },
+      { type: 'line', path: 'layers.bridge', label: 'Bridge rules', force: minzoomForceInfo('layers.bridge', 'Draws bridge rules wherever their road shows, whatever Min zoom says.') },
       { type: 'line', path: 'layers.rail', label: 'Railways', force: forceInfo('layers.rail'), extras: [{ type: 'toggle', path: 'layers.rail.ties', label: 'Cross-ties' }] },
       { type: 'line', path: 'layers.ferry', label: 'Ferry routes', force: forceInfo('layers.ferry') },
-      { type: 'line', path: 'layers.runway', label: 'Runways', extras: [{ type: 'toggle', path: 'layers.runway.taxiways', label: 'Taxiways' }] },
+      { type: 'line', path: 'layers.runway', label: 'Runways', force: forceInfo('layers.runway'), extras: [{ type: 'toggle', path: 'layers.runway.taxiways', label: 'Taxiways' }] },
       { type: 'note', text: 'Residential streets start at zoom 12 in the map data. Service roads (school drives) and paths start at 13, driveways and parking aisles at 14. More shows residential streets from zoom 8. All shows every road and path from zoom 10, slower when zoomed out. Then lower each type’s Min zoom and raise its Min width. Or tick Force show on one type to keep just it as you zoom out.' },
     ],
   },
@@ -1160,9 +1168,9 @@ const sections: Section[] = [
     title: 'Borders',
     icon: ICONS.borders,
     controls: [
-      { type: 'line', path: 'layers.boundary', label: 'National & state borders' },
-      { type: 'line', path: 'layers.county', label: 'County lines' },
-      { type: 'line', path: 'layers.town', label: 'Town & city lines' },
+      { type: 'line', path: 'layers.boundary', label: 'National & state borders', force: minzoomForceInfo('layers.boundary', 'Shows them at every zoom, whatever Min zoom says.') },
+      { type: 'line', path: 'layers.county', label: 'County lines', force: forceInfo('layers.county') },
+      { type: 'line', path: 'layers.town', label: 'Town & city lines', force: forceInfo('layers.town') },
     ],
   },
   {
@@ -1171,7 +1179,7 @@ const sections: Section[] = [
     icon: ICONS.labels,
     controls: [
       { type: 'labelDefault', path: 'labels.style', fonts: families },
-      ...LABEL_CLASSES.map(([k, label, force]): Control => ({ type: 'labelClass', path: `labels.${k}`, label, fonts: families, force: force ? forceInfo(`labels.${k}` as ForcePath) : undefined, extras: k === 'poi' ? poiTypes : undefined })),
+      ...LABEL_CLASSES.map(([k, label, force]): Control => ({ type: 'labelClass', path: `labels.${k}`, label, fonts: families, force: force ? forceInfo(`labels.${k}` as FloorPath) : undefined, extras: k === 'poi' ? poiTypes : undefined })),
       { type: 'note', text: 'Each label follows Default until you change it there.' },
       { type: 'heading', text: 'Placement' },
       { type: 'select', path: 'labels.detail', label: 'Label data', options: DETAILS },
