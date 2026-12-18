@@ -1,8 +1,5 @@
 # Cartology
 
-> [!WARNING]
-> **Work in progress.** Features, settings and saved presets may change or break between versions.
-
 An interactive map for exporting print-resolution posters styled after 19th-century engraved maps. The style is modelled on the 1875 [*Map of Boston*](https://digitalcollections.nypl.org/items/9633a260-88d4-0134-3429-00505686a51c?canvasIndex=0) in the New York Public Library's Digital Collections: its sepia palette, engraved shoreline rings and spaced serif lettering are recreated by the Boston 1875 template. The copy used for reference is stored, at a higher resolution, as `reference-map.jpg`.
 
 ![Cartology showing Boston in the Ink Trace template, with the settings panel on the left](docs/screenshot.jpg)
