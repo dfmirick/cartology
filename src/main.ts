@@ -4,7 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './styles.css';
 import type { FeatureCollection } from 'geojson';
 import { TEMPLATES, applyTemplate, closestTemplate, startSettings, templateColours, templateDefaults } from './templates';
-import { BUNDLED_FONTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, posterSize, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type ExportFormat, type Mode, type PosterTextKey, type Settings } from './settings';
+import { BUNDLED_FONTS, DETAILS, POI_GROUPS, TEXT_SIZE, THEMES, applyTheme, exportPixels, posterSize, hasSavedSettings, loadPresets, loadSettings, savePresets, saveSettings, withDefaults, type ExportFormat, type Mode, type PosterTextKey, type Settings } from './settings';
 import { effective } from './colors';
 import { buildStyle, EMPTY_FC, FORCE_PATHS, forced, forceDataZoom, forceFloor, unforcedZoom, ORIGINAL_STYLE_URL, type FloorPath, type ForcePath, type StyleExtras } from './style/vintage';
 import { attachPatterns } from './style/patterns';
@@ -16,11 +16,13 @@ import { Panel, el, numberBox, row, selectBox, setPath, type ChangeKind, type Co
 import { drawLimits, fillFraction, limitsBounds, placeOnly, projectLimits } from './limits';
 import { ICONS, icon } from './icons';
 import { FORMATS, download, maxCanvasDim, overGpuLimit, renderPoster } from './export';
-import { createSearch } from './search';
+import { createSearch, placeZoom } from './search';
+import { START_PLACE } from './start-place';
 import { posterLayout, drawDecor, currentMonthYear, DEFAULT_ATTRIBUTION, type Rect } from './poster';
 import { createFontPicker } from './fontpicker';
 import { families, loadFonts, parseFace, setFaces } from './fonts';
 
+const firstVisit = !hasSavedSettings();
 let settings: Settings = loadSettings(startSettings());
 if (!TEMPLATES[settings.template]) settings.template = closestTemplate(settings);
 const effectiveSettings = () => effective(settings);
@@ -71,6 +73,7 @@ if (import.meta.env.DEV) Object.assign(window, { __map: map });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), 'top-right');
 map.addControl(locateControl(), 'top-right');
 setUpAttributionFold();
+addGitHubLink();
 map.touchPitch.disable();
 map.dragRotate.disable();
 
@@ -106,6 +109,21 @@ function flyToFrame(center: [number, number], zoom: number) {
   const [cx, cy] = centreOf(frameRect());
   const offset: [number, number] = [cx - stage.clientWidth / 2, cy - stage.clientHeight / 2];
   map.flyTo({ center, zoom, offset, bearing: map.getBearing(), duration: FLIGHT_MS });
+}
+
+/**
+ * A GitHub button joined to the right of the info (credits) button. The credits control is a
+ * <details>, which hides anything but its summary while shut, so the link sits beside it in the
+ * corner and the CSS widens the credits tile to hold it.
+ */
+function addGitHubLink() {
+  const GITHUB_URL = 'https://github.com/dfmirick/cartology';
+  const GITHUB_MARK = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>';
+  const corner = map.getContainer().querySelector('.maplibregl-ctrl-bottom-right');
+  if (!corner) return;
+  const link = el('a', { class: 'github-link', href: GITHUB_URL, target: '_blank', rel: 'noopener', title: 'Cartology on GitHub', 'aria-label': 'Cartology on GitHub' });
+  link.innerHTML = GITHUB_MARK;
+  corner.append(link);
 }
 
 function setUpAttributionFold() {
@@ -254,7 +272,7 @@ function fitPlace(animate = false) {
   return true;
 }
 
-function showTarget(zoom?: number) {
+function showTarget(zoom?: number, animate = true) {
   const t = settings.target;
   if (!t.at) return;
   const f = frameRect();
@@ -262,7 +280,7 @@ function showTarget(zoom?: number) {
   const fx = cx - stage.clientWidth / 2, fy = cy - stage.clientHeight / 2;
   const offset: [number, number] = t.offset ? [fx + (t.right / 100) * (f.width / 2), fy + (-t.up / 100) * (f.height / 2)] : [fx, fy];
   if (zoom === undefined) map.easeTo({ center: t.at, offset, duration: 0 });
-  else map.flyTo({ center: t.at, zoom, offset, bearing: map.getBearing(), duration: FLIGHT_MS });
+  else map.flyTo({ center: t.at, zoom, offset, bearing: map.getBearing(), duration: animate ? FLIGHT_MS : 0 });
 }
 
 function syncWater() {
@@ -499,7 +517,7 @@ const search = createSearch(map, frameRect, stage, (name, at, zoom, limits) => {
   if (!fitPlace(true)) showTarget(zoom);
   panel.refresh();
   apply('style');
-});
+}, firstVisit ? START_PLACE.query : '');
 
 const MODES: [Mode, string, string][] = [
   ['original', 'Original', 'OpenFreeMap’s standard style, without any of the settings below'],
@@ -1206,3 +1224,5 @@ const panel = new Panel(
 panel.build(sections);
 syncTemplates();
 apply('init');
+// A first visit opens framed on the start place, exactly as a search for it would leave the map.
+if (firstVisit && !fitPlace()) showTarget(placeZoom(map, frameRect(), stage, START_PLACE.bounds), false);

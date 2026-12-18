@@ -26,8 +26,21 @@ function limitsOf(hit: Hit): number[][][][] {
 
 const message = (text: string) => el('li', { class: 'muted' }, text);
 
-export function createSearch(map: MLMap, getFrame: () => Rect, stage: HTMLElement, onPick: (name: string, at: [number, number], zoom: number, limits: number[][][][]) => void): HTMLElement {
+/** The zoom that fits a place's bounding box inside the poster frame, as a search picks it. */
+export function placeZoom(map: MLMap, frame: Rect, stage: HTMLElement, bounds: maplibregl.LngLatBoundsLike): number {
+  const insetToFrame = {
+    top: frame.y + FRAME_INSET,
+    left: frame.x + FRAME_INSET,
+    bottom: stage.clientHeight - frame.y - frame.height + FRAME_INSET,
+    right: stage.clientWidth - frame.x - frame.width + FRAME_INSET,
+  };
+  const camera = map.cameraForBounds(bounds, { padding: insetToFrame });
+  return Math.min(camera?.zoom ?? UNFITTED_ZOOM, MAX_ZOOM);
+}
+
+export function createSearch(map: MLMap, getFrame: () => Rect, stage: HTMLElement, onPick: (name: string, at: [number, number], zoom: number, limits: number[][][][]) => void, initial = ''): HTMLElement {
   const input = el('input', { type: 'search', placeholder: 'Search for a location', 'aria-label': 'Search a place' });
+  input.value = initial;
   const results = el('ul', { class: 'search-results', hidden: '' });
   const form = el('form', { class: 'search', role: 'search' }, el('label', { class: 'search-field' }, icon(ICONS.search), input), results);
   const close = () => {
@@ -39,15 +52,8 @@ export function createSearch(map: MLMap, getFrame: () => Rect, stage: HTMLElemen
     const names = hit.display_name.split(',');
     input.value = names.slice(0, 2).join(',');
     const [south, north, west, east] = hit.boundingbox.map(Number);
-    const frame = getFrame();
-    const insetToFrame = {
-      top: frame.y + FRAME_INSET,
-      left: frame.x + FRAME_INSET,
-      bottom: stage.clientHeight - frame.y - frame.height + FRAME_INSET,
-      right: stage.clientWidth - frame.x - frame.width + FRAME_INSET,
-    };
-    const camera = map.cameraForBounds(new maplibregl.LngLatBounds([west, south], [east, north]), { padding: insetToFrame });
-    onPick(names[0].trim(), [+hit.lon, +hit.lat], Math.min(camera?.zoom ?? UNFITTED_ZOOM, MAX_ZOOM), limitsOf(hit));
+    const zoom = placeZoom(map, getFrame(), stage, new maplibregl.LngLatBounds([west, south], [east, north]));
+    onPick(names[0].trim(), [+hit.lon, +hit.lat], zoom, limitsOf(hit));
   }
 
   const resultItem = (hit: Hit) => {

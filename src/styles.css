@@ -1310,22 +1310,22 @@ button.box:focus-visible {
 #stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact {
   box-sizing: border-box;
   min-height: 30px;
-  padding: 0 28px 0 0;
+  padding: 0 var(--attrib-buttons) 0 0;
   color: #506c8b;
   font-size: var(--text-small);
   line-height: 28px;
 }
 #stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact-show {
-  padding: 0 34px 0 10px;
+  padding: 0 calc(var(--attrib-buttons) + 6px) 0 10px;
 }
 #stage .maplibregl-ctrl.maplibregl-ctrl-attrib.maplibregl-compact.folding {
   overflow: hidden;
-  padding: 0 28px 0 0;
+  padding: 0 var(--attrib-buttons) 0 0;
 }
 #stage .maplibregl-ctrl-attrib.folding .maplibregl-ctrl-attrib-inner {
   position: absolute;
   top: 0;
-  right: 34px;
+  right: calc(var(--attrib-buttons) + 6px);
 }
 #stage .maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-button {
   border-left-color: var(--muted);
@@ -1335,12 +1335,42 @@ button.box:focus-visible {
   font-weight: var(--bold);
 }
 #stage .maplibregl-ctrl-attrib-button {
+  right: var(--github-w);
   border-left: 1px solid transparent;
   border-radius: 0;
   transition: background-color var(--fade), color var(--fade), opacity var(--fade), box-shadow var(--fade);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28' fill='none' stroke='%2324476e' stroke-width='1.5' stroke-linecap='round'%3E%3Ccircle cx='14' cy='14' r='6.25'/%3E%3Cpath d='M14 13v4'/%3E%3Ccircle cx='14' cy='10.6' r='.45' fill='%2324476e'/%3E%3C/svg%3E");
   background-position: center;
   background-repeat: no-repeat;
+}
+/* The GitHub button, joined to the right of the info button: it sits over a strip the credits tile
+   keeps clear on its right, split from the info button by a divider like the zoom buttons. */
+#stage {
+  --github-w: 29px;
+  --attrib-buttons: calc(28px + var(--github-w));
+}
+#stage .github-link {
+  position: absolute;
+  right: calc(var(--gap) + 1px);
+  bottom: calc(var(--gap) + 1px);
+  z-index: 1;
+  width: var(--github-w);
+  height: 28px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  border-left: 1px solid var(--muted);
+  border-radius: 0 calc(var(--radius-menu) - 1px) calc(var(--radius-menu) - 1px) 0;
+  color: var(--bg);
+  pointer-events: auto;
+  transition: background-color var(--fade);
+}
+#stage .github-link:hover {
+  background-color: var(--ink-hover);
+}
+#stage .github-link:focus-visible {
+  outline: 1.5px solid var(--bg);
+  outline-offset: -3px;
 }
 
 #stage {
