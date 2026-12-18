@@ -15,9 +15,14 @@ export interface StyleExtras {
 const ROAD_DATA_ZOOM = { motorway: 9, major: 9, tertiary: 11, minor: 12, service: 13, path: 14, rail: 11, ferry: 11 };
 const LABEL_DATA_ZOOM = { city: 10, town: 10, village: 12, suburb: 14, island: 12, peak: 13, water: 14, street: 14, poi: 14 };
 
+const RUNWAY_DATA_ZOOM = 10;
+const BORDER_DATA_ZOOM = { county: 9, town: 11 };
+
 type RoadForceKey = keyof typeof ROAD_DATA_ZOOM;
 type LabelForceKey = keyof typeof LABEL_DATA_ZOOM;
-export type ForcePath = `layers.${RoadForceKey | 'building'}` | `labels.${LabelForceKey}`;
+type BorderForceKey = keyof typeof BORDER_DATA_ZOOM;
+export type FloorPath = `layers.${RoadForceKey | BorderForceKey | 'building' | 'runway'}` | `labels.${LabelForceKey}`;
+export type ForcePath = FloorPath | 'layers.bridge' | 'layers.boundary';
 
 type LayerSource = { source: string; minzoom: number };
 type LineLook = Pick<LineStyle, 'show' | 'color' | 'opacity' | 'dash' | 'minzoom'>;
@@ -43,9 +48,11 @@ export const POI_TEXT_GAP = 0.6;
 export const RUN_COUNT = 12;
 export const FORCE_PATHS = [
   'layers.building',
+  'layers.runway',
+  ...Object.keys(BORDER_DATA_ZOOM).map((k) => `layers.${k}`),
   ...Object.keys(ROAD_DATA_ZOOM).map((k) => `layers.${k}`),
   ...Object.keys(LABEL_DATA_ZOOM).map((k) => `labels.${k}`),
-] as ForcePath[];
+] as FloorPath[];
 
 const ROAD_DETAIL_ZOOM: Record<Detail, number> = { standard: 0, more: 12, all: 14 };
 const LABEL_DETAIL_ZOOM: Record<Detail, number> = { standard: 0, more: 11, all: 14 };
@@ -88,19 +95,38 @@ export const labelKeyOf = (layerId: string) => layerId.replace('label-', '') as 
 
 export function forced(s: Settings, p: ForcePath): { force: boolean } {
   const [group, k] = p.split('.');
-  return group === 'labels' ? s.labels[k as LabelForceKey] : s.layers[k as RoadForceKey | 'building'];
+  return group === 'labels' ? s.labels[k as LabelForceKey] : s.layers[k as RoadForceKey | BorderForceKey | 'building' | 'runway' | 'bridge' | 'boundary'];
 }
 
 const buildingDataZoom = (s: Settings) => (s.layers.building.houses ? MAX_TILE_ZOOM : NATIVE_BUILDING_ZOOM);
 
-export function forceDataZoom(s: Settings, p: ForcePath) {
+export function forceDataZoom(s: Settings, p: FloorPath) {
   const [group, k] = p.split('.');
   if (group === 'labels') return LABEL_DATA_ZOOM[k as LabelForceKey];
   if (k === 'building') return buildingDataZoom(s);
+  if (k === 'runway') return RUNWAY_DATA_ZOOM;
+  if (k in BORDER_DATA_ZOOM) return BORDER_DATA_ZOOM[k as BorderForceKey];
   return k === 'service' && s.layers.service.driveways ? MAX_TILE_ZOOM : ROAD_DATA_ZOOM[k as RoadForceKey];
 }
 
-export const forceFloor = (s: Settings, p: ForcePath) => minMergedZoom(forceDataZoom(s, p));
+export const forceFloor = (s: Settings, p: FloorPath) => minMergedZoom(forceDataZoom(s, p));
+
+const dataStart = (dataZoom: number, detailZoom: number) => (detailZoom >= dataZoom ? minMergedZoom(detailZoom) : dataZoom);
+
+export function unforcedZoom(s: Settings, p: ForcePath) {
+  const [group, k] = p.split('.');
+  if (group === 'layers') {
+    if (k === 'building') return Math.max(minMergedZoom(buildingDataZoom(s)), s.layers.building.minzoom);
+    if (k === 'bridge' || k === 'boundary') return s.layers[k].minzoom;
+    if (k in BORDER_DATA_ZOOM) return Math.max(s.layers[k as BorderForceKey].minzoom, BORDER_DATA_ZOOM[k as BorderForceKey]);
+    if (k === 'runway') return Math.max(s.layers.runway.minzoom, RUNWAY_DATA_ZOOM);
+    const key = k as RoadForceKey;
+    return Math.max(s.layers[key].minzoom, dataStart(ROAD_DATA_ZOOM[key], ROAD_DETAIL_ZOOM[s.layers.roadDetail]));
+  }
+  const key = k as LabelForceKey;
+  const detailZoom = key === 'street' || UNMERGED_LABELS.includes(key) ? 0 : LABEL_DETAIL_ZOOM[s.labels.detail];
+  return Math.max(s.labels[key].minzoom, dataStart(LABEL_DATA_ZOOM[key], detailZoom));
+}
 
 const visibleIf = (show: boolean): 'visible' | 'none' => (show ? 'visible' : 'none');
 
@@ -205,7 +231,8 @@ function addWaterways(d: Draft) {
 
 function addRunways(d: Draft) {
   const { runway } = d.s.layers;
-  addLine(d, 'runway', 'aeroway', ['all', isLine, cls('runway')], runway, widths([[10, 1], [13, 4], [16, 25], [18, 60]], runway.width, runway.minWidth));
+  const src = runway.force ? { source: mergedSource(d, 'aeroway', RUNWAY_DATA_ZOOM), minzoom: forceFloor(d.s, 'layers.runway') } : undefined;
+  addLine(d, 'runway', 'aeroway', ['all', isLine, cls('runway')], runway, widths([[6, 0.3], [10, 1], [13, 4], [16, 25], [18, 60]], runway.width, runway.minWidth), src);
   const taxiway = { ...runway, show: runway.show && runway.taxiways, opacity: runway.opacity * 0.8 };
   addLine(d, 'taxiway', 'aeroway', ['all', isLine, cls('taxiway')], taxiway, widths([[12, 0.4], [14, 1.5], [18, 10]], runway.width, runway.minWidth / 2), { source: 'omt', minzoom: Math.max(12, runway.minzoom) });
 }
@@ -223,7 +250,8 @@ function addBuildings(d: Draft) {
 function addBoundaries(d: Draft) {
   for (const [id, minLevel, maxLevel] of [['boundary', 2, 4], ['county', 5, 6], ['town', 7, 8]] as const) {
     const l = d.s.layers[id];
-    addLine(d, id, 'boundary', ['all', ['>=', ['get', 'admin_level'], minLevel], ['<=', ['get', 'admin_level'], maxLevel], ['!=', ['get', 'maritime'], 1]], l, l.width);
+    const src = !l.force ? undefined : id === 'boundary' ? { source: 'omt', minzoom: 0 } : { source: mergedSource(d, 'boundary', BORDER_DATA_ZOOM[id]), minzoom: forceFloor(d.s, `layers.${id}`) };
+    addLine(d, id, 'boundary', ['all', ['>=', ['get', 'admin_level'], minLevel], ['<=', ['get', 'admin_level'], maxLevel], ['!=', ['get', 'maritime'], 1]], l, l.width, src);
   }
 }
 
@@ -242,7 +270,7 @@ function addRoads(d: Draft) {
     layers.push({
       id: `${id}-bridge`,
       type: 'line',
-      ...sourceFor(id, bridge.minzoom),
+      ...sourceFor(id, bridge.force ? 0 : bridge.minzoom),
       'source-layer': 'transportation',
       filter: ['all', filter, isBridge],
       layout: { visibility: visibleIf(l.show && bridge.show), 'line-join': 'round' },
