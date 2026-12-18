@@ -13,7 +13,7 @@ export interface StyleExtras {
 }
 
 const ROAD_DATA_ZOOM = { motorway: 9, major: 9, tertiary: 11, minor: 12, service: 13, path: 14, rail: 11, ferry: 11 };
-const LABEL_DATA_ZOOM = { city: 10, town: 10, village: 12, suburb: 14, island: 12, peak: 13, water: 14, poi: 14 };
+const LABEL_DATA_ZOOM = { city: 10, town: 10, village: 12, suburb: 14, island: 12, peak: 13, water: 14, street: 14, poi: 14 };
 
 type RoadForceKey = keyof typeof ROAD_DATA_ZOOM;
 type LabelForceKey = keyof typeof LABEL_DATA_ZOOM;
@@ -33,6 +33,12 @@ interface Draft {
 export const ORIGINAL_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 export const EMPTY_FC: FeatureCollection = { type: 'FeatureCollection', features: [] };
 export const POINT_LABEL_LAYERS = ['label-capital', 'label-city', 'label-town', 'label-water', 'label-village', 'label-island', 'label-suburb', 'label-peak', 'label-poi'];
+export const STREET_LABEL_LAYER = 'label-street';
+export const fitsStreets = (s: Settings) => {
+  const look = labelLook(s, 'street');
+  return s.labels.street.show && (look.underline || look.box.shape !== 'none');
+};
+const fittedLabelLayers = (s: Settings) => (fitsStreets(s) ? [...POINT_LABEL_LAYERS, STREET_LABEL_LAYER] : POINT_LABEL_LAYERS);
 export const POI_TEXT_GAP = 0.6;
 export const RUN_COUNT = 12;
 export const FORCE_PATHS = [
@@ -325,7 +331,8 @@ function addLabels(d: Draft) {
   });
 
   const street = look('street');
-  addSymbol('street', { source: 'omt', minzoom: labels.street.minzoom }, 'transportation_name', cls('primary', 'secondary', 'tertiary', 'minor', 'trunk'), labels.street.show, {
+  const streetSource: LayerSource = labels.street.force ? { source: mergedSource(d, 'streets', forceDataZoom(s, 'labels.street')), minzoom: forceFloor(s, 'labels.street') } : { source: 'omt', minzoom: labels.street.minzoom };
+  addSymbol('street', streetSource, 'transportation_name', cls('primary', 'secondary', 'tertiary', 'minor', 'trunk'), labels.street.show, {
     ...(street.case === 'small' ? { 'text-field': ['format', ['slice', NAME, 0, 1], {}, ['slice', NAME, 1], { 'font-scale': SMALL_CAPS }] } : {}),
     'symbol-placement': 'line',
     'text-size': textSize(street.size),
@@ -370,10 +377,12 @@ function addFittedLabels({ s, sources, layers }: Draft, { mode, data }: StyleExt
   sources.fitted = { type: 'geojson', data };
   const halos: LayerSpecification[] = [];
   const texts: LayerSpecification[] = [];
-  for (const id of POINT_LABEL_LAYERS) {
+  for (const id of fittedLabelLayers(s)) {
     const original = layers.find((l) => l.id === id) as LabelLayer;
     const ofLabel: ExpressionSpecification = ['==', ['get', '_layer'], id];
     const layout: SymbolLayout = { ...original.layout, 'text-allow-overlap': true, 'text-ignore-placement': true };
+    delete layout['symbol-placement'];
+    delete layout['text-max-angle'];
     const curvedLayout: SymbolLayout = { ...layout, ...LETTER_LAYOUT, 'text-size': timesLetterScale(layout['text-size'] as ExpressionSpecification) };
     delete curvedLayout['symbol-sort-key'];
     delete curvedLayout['text-max-width'];
@@ -397,7 +406,7 @@ function addFittedLabels({ s, sources, layers }: Draft, { mode, data }: StyleExt
     paint: { 'line-color': ['case', ['==', ['get', '_of'], 'label-water'], palette.waterLabel, palette.label], 'line-width': ['get', '_w'] },
   };
   const perLabel = (value: (halo: LabelLook['halo']) => unknown, fallback: unknown) =>
-    match(['get', '_of'], POINT_LABEL_LAYERS.flatMap((id) => [id, value(labelLook(s, labelKeyOf(id)).halo)]), fallback);
+    match(['get', '_of'], fittedLabelLayers(s).flatMap((id) => [id, value(labelLook(s, labelKeyOf(id)).halo)]), fallback);
   halos.push({
     ...underline,
     id: 'label-underline-halo',
@@ -407,7 +416,14 @@ function addFittedLabels({ s, sources, layers }: Draft, { mode, data }: StyleExt
       'line-blur': perLabel((halo) => halo.blur, 0),
     },
   });
-  layers.push(...halos, underline, ...texts);
+  const boxes: LayerSpecification = {
+    id: 'label-box',
+    type: 'fill',
+    source: 'fitted',
+    filter: ['==', ['get', '_layer'], 'box'],
+    paint: { 'fill-color': ['get', '_color'], 'fill-opacity': ['get', '_opacity'] },
+  };
+  layers.push(boxes, ...halos, underline, ...texts);
 }
 
 export function buildStyle(s: Settings, extras: StyleExtras): StyleSpecification {

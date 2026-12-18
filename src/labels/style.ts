@@ -1,4 +1,4 @@
-import { LABEL_SIZE, type LabelCase, type Settings } from '../settings';
+import { LABEL_SIZE, type BoxShape, type LabelCase, type Settings } from '../settings';
 import { faceFor } from '../fonts';
 
 export type LabelKey = 'capital' | 'city' | 'town' | 'village' | 'suburb' | 'island' | 'peak' | 'water' | 'street' | 'poi';
@@ -17,6 +17,46 @@ export interface LabelLook {
   spacing: number;
   curve: number;
   halo: { color: string; width: number; blur: number; opacity: number };
+  box: TextBox;
+}
+
+export interface TextBox {
+  shape: BoxShape;
+  color: string;
+  opacity: number;
+  padding: number;
+}
+
+const ROUNDNESS = 0.3;
+const ARC_STEPS = 6;
+const EDGE_STEPS = 16;
+
+export function boxOutline(u0: number, u1: number, v0: number, v1: number, shape: BoxShape): [number, number][] {
+  const r = shape === 'rounded' ? Math.min(u1 - u0, v1 - v0) * ROUNDNESS : 0;
+  const points: [number, number][] = [];
+  const corner = (cu: number, cv: number, from: number) => {
+    if (!r) return points.push([cu, cv]);
+    for (let i = 0; i <= ARC_STEPS; i++) {
+      const a = from + (i / ARC_STEPS) * (Math.PI / 2);
+      points.push([cu + r * Math.cos(a), cv + r * Math.sin(a)]);
+    }
+  };
+  const edge = (from: number, to: number, v: number) => {
+    for (let i = 1; i < EDGE_STEPS; i++) points.push([from + ((to - from) * i) / EDGE_STEPS, v]);
+  };
+  corner(u0 + r, v0 + r, Math.PI);
+  edge(u0 + r, u1 - r, v0);
+  corner(u1 - r, v0 + r, -Math.PI / 2);
+  corner(u1 - r, v1 - r, 0);
+  edge(u1 - r, u0 + r, v1);
+  corner(u0 + r, v1 - r, Math.PI / 2);
+  return points;
+}
+
+export function alongCurve(u: number, v: number, base: (u: number) => { x: number; y: number; slope: number }): [number, number] {
+  const { x, y, slope } = base(u);
+  const n = Math.hypot(1, slope);
+  return [x - (v * slope) / n, y + v / n];
 }
 
 export const defaultSize = (s: Settings, k: LabelKey) => s.labels.style.size * LABEL_SIZE[k];
@@ -38,6 +78,7 @@ export function labelLook(s: Settings, k: LabelKey): LabelLook {
     spacing: own.letterSpacing ?? defaultSpacing(s, k),
     curve: k === 'poi' || k === 'street' ? 0 : (own.curve ?? base.curve),
     halo: { color: own.haloColor ?? s.palette.halo, width: own.haloWidth ?? base.haloWidth, blur: own.haloBlur ?? base.haloBlur, opacity: own.haloOpacity ?? base.haloOpacity },
+    box: { shape: own.box ?? base.box, color: own.boxColor ?? base.boxColor, opacity: own.boxOpacity ?? base.boxOpacity, padding: own.boxPadding ?? base.boxPadding },
   };
 }
 

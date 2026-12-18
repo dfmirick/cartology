@@ -2,12 +2,12 @@ import * as maplibregl from 'maplibre-gl';
 import { VectorTile, type VectorTileLayer } from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 
-export type MergedKind = 'buildings' | 'roads' | 'detail';
+export type MergedKind = 'buildings' | 'roads' | 'streets' | 'detail';
 type Pt = [number, number];
 type Value = string | number | boolean;
 type Feat = { type: 1 | 2 | 3; parts: Pt[][]; props?: Record<string, Value> };
 type TileLayers = Record<string, Feat[]>;
-type Merger = { layers: string[]; merge: (src: Record<string, VectorTileLayer>, toParent: (pts: Pt[]) => Pt[], out: TileLayers) => void };
+type Merger = { layers: string[]; merge: (src: Record<string, VectorTileLayer>, toParent: (pts: Pt[]) => Pt[], out: TileLayers) => void; finish?: (out: TileLayers) => void };
 
 export const TILES_URL = 'https://tiles.openfreemap.org/planet';
 export const MAX_TILE_ZOOM = 14;
@@ -17,6 +17,7 @@ const MAX_MERGE_DEPTH = 4;
 const MAPLIBRE_EXTENT = 8192;
 const MAX_CONCURRENT_FETCHES = 24;
 const DETAIL_LAYERS = ['place', 'poi', 'water_name', 'mountain_peak'];
+const JOIN_TOLERANCE = 3;
 const MOVE_TO = 1;
 const LINE_TO = 2;
 const CLOSE_PATH = 7;
@@ -139,6 +140,31 @@ function ringArea(r: Pt[]) {
   return a / 2;
 }
 
+const near = (a: Pt, b: Pt) => Math.abs(a[0] - b[0]) <= JOIN_TOLERANCE && Math.abs(a[1] - b[1]) <= JOIN_TOLERANCE;
+
+function joinTwo(a: Pt[], b: Pt[]): Pt[] | null {
+  const end = (l: Pt[]) => l[l.length - 1];
+  if (near(end(a), b[0])) return [...a, ...b.slice(1)];
+  if (near(end(a), end(b))) return [...a, ...[...b].reverse().slice(1)];
+  if (near(a[0], end(b))) return [...b, ...a.slice(1)];
+  if (near(a[0], b[0])) return [...[...b].reverse(), ...a.slice(1)];
+  return null;
+}
+
+function joinLines(lines: Pt[][]) {
+  const out = [...lines];
+  for (let i = 0; i < out.length; i++) {
+    for (let j = i + 1; j < out.length; j++) {
+      const joined = joinTwo(out[i], out[j]);
+      if (!joined) continue;
+      out[i] = joined;
+      out.splice(j, 1);
+      j = i;
+    }
+  }
+  return out;
+}
+
 const outsideTile = (p: { x: number; y: number }, extent: number) => p.x < 0 || p.y < 0 || p.x >= extent || p.y >= extent;
 
 const MERGERS: Record<MergedKind, Merger> = {
@@ -185,6 +211,31 @@ const MERGERS: Record<MergedKind, Merger> = {
           .filter((p) => p.length > 1);
         if (parts.length) out.transportation.push({ type: 2, parts, props: pick(f.properties, ['class', 'subclass', 'brunnel', 'service', 'ramp']) });
       }
+    },
+  },
+  streets: {
+    layers: ['transportation_name'],
+    merge(src, toParent, out) {
+      const layer = src.transportation_name;
+      if (!layer) return;
+      const scale = MAPLIBRE_EXTENT / layer.extent;
+      for (let i = 0; i < layer.length; i++) {
+        const f = layer.feature(i);
+        if (f.type !== 2 || !f.properties.name) continue;
+        const props = pick(f.properties, ['name', 'name:en', 'name:latin', 'class', 'subclass', 'brunnel']);
+        for (const line of f.loadGeometry().flatMap((l) => clipLine(scaled(l, scale), MAPLIBRE_EXTENT))) {
+          const part = toParent(line);
+          if (part.length > 1) out.transportation_name.push({ type: 2, parts: [part], props });
+        }
+      }
+    },
+    finish(out) {
+      const groups = new Map<string, Feat[]>();
+      for (const f of out.transportation_name) {
+        const key = `${f.props?.name}|${f.props?.class}`;
+        groups.set(key, [...(groups.get(key) ?? []), f]);
+      }
+      out.transportation_name = [...groups.values()].flatMap((feats) => joinLines(feats.map((f) => f.parts[0])).map((line): Feat => ({ type: 2, parts: [line], props: feats[0].props })));
     },
   },
   detail: {
@@ -261,7 +312,7 @@ function encode(layers: TileLayers): ArrayBuffer {
 }
 
 async function synthesise(kind: MergedKind, sourceZoom: number, z: number, x: number, y: number, signal: AbortSignal) {
-  const { layers, merge } = MERGERS[kind];
+  const { layers, merge, finish } = MERGERS[kind];
   const srcZ = Math.max(sourceZoom, Math.min(z, MAX_TILE_ZOOM));
   const n = 1 << (srcZ - z);
   const out: TileLayers = Object.fromEntries(layers.map((l) => [l, []]));
@@ -282,6 +333,7 @@ async function synthesise(kind: MergedKind, sourceZoom: number, z: number, x: nu
       merge(tile.layers, toParent, out);
     }),
   );
+  finish?.(out);
   return encode(out);
 }
 

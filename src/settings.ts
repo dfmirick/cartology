@@ -5,6 +5,7 @@ export type Dash = 'solid' | 'dashed' | 'dotted' | 'dash-dot';
 export type Pattern = 'none' | 'hatch' | 'hatch-back' | 'crosshatch' | 'horizontal' | 'vertical' | 'dots' | 'dots-offset' | 'stipple';
 export type Detail = 'standard' | 'more' | 'all';
 export type LabelCase = 'upper' | 'lower' | 'title' | 'small';
+export type BoxShape = 'none' | 'rect' | 'rounded';
 type Quality = 0.5 | 0.75 | 1 | 2;
 export type Mode = 'original' | 'vintage' | 'preview';
 export type ExportFormat = 'png' | 'jpeg' | 'pdf';
@@ -53,6 +54,10 @@ interface LabelStyle {
   haloWidth: number;
   haloBlur: number;
   haloOpacity: number;
+  box: BoxShape;
+  boxColor: string;
+  boxOpacity: number;
+  boxPadding: number;
 }
 
 export interface LabelClass {
@@ -71,6 +76,10 @@ export interface LabelClass {
   haloWidth: number | null;
   haloBlur: number | null;
   haloOpacity: number | null;
+  box: BoxShape | null;
+  boxColor: string | null;
+  boxOpacity: number | null;
+  boxPadding: number | null;
 }
 
 export interface PosterLettering {
@@ -82,6 +91,10 @@ export interface PosterLettering {
   size: number;
   letterSpacing: number;
   curve: number;
+  box: BoxShape;
+  boxColor: string;
+  boxOpacity: number;
+  boxPadding: number;
 }
 
 export type PosterText = { show: boolean; text: string } & { [K in keyof PosterLettering]: PosterLettering[K] | null };
@@ -303,6 +316,10 @@ const label = (show: boolean, minzoom: number, look: Partial<LabelClass> = {}): 
   haloWidth: null,
   haloBlur: null,
   haloOpacity: null,
+  box: null,
+  boxColor: null,
+  boxOpacity: null,
+  boxPadding: null,
   ...look,
 });
 
@@ -546,7 +563,8 @@ const BASE_LAYERS: Layers = {
 };
 
 const ITALIC: Partial<LabelClass> = { font: 'IM Fell English', bold: false, italic: true };
-const FOLLOW: PosterText = { show: true, text: '', font: null, bold: null, italic: null, underline: null, case: null, size: null, letterSpacing: null, curve: null };
+const FOLLOW: PosterText = { show: true, text: '', font: null, bold: null, italic: null, underline: null, case: null, size: null, letterSpacing: null, curve: null, box: null, boxColor: null, boxOpacity: null, boxPadding: null };
+const HIGHLIGHT = '#f3d36b';
 const FOOTER_TEXT: PosterText = { ...FOLLOW, font: 'IM Fell English', bold: false, italic: true, case: 'title', letterSpacing: 0 };
 
 export const DEFAULTS: Settings = {
@@ -571,7 +589,7 @@ export const DEFAULTS: Settings = {
   },
   layers: merge(BASE_LAYERS, THEMES['Sepia 1875'].layers),
   labels: {
-    style: { font: 'Old Standard TT', bold: true, italic: false, underline: false, case: 'upper', size: 10, letterSpacing: 0.2, curve: 0, haloWidth: 1.5, haloBlur: 0, haloOpacity: 1 },
+    style: { font: 'Old Standard TT', bold: true, italic: false, underline: false, case: 'upper', size: 10, letterSpacing: 0.2, curve: 0, haloWidth: 1.5, haloBlur: 0, haloOpacity: 1, box: 'none', boxColor: HIGHLIGHT, boxOpacity: 0.85, boxPadding: 2 },
     framePadding: 10,
     maxShift: 120,
     padding: 4,
@@ -609,7 +627,7 @@ export const DEFAULTS: Settings = {
     textColor: '#231b13',
     border: 'double',
     borderWidth: 1,
-    style: { font: 'Old Standard TT', bold: true, italic: false, underline: false, case: 'upper', size: 13, letterSpacing: 0.35, curve: 0 },
+    style: { font: 'Old Standard TT', bold: true, italic: false, underline: false, case: 'upper', size: 13, letterSpacing: 0.35, curve: 0, box: 'none', boxColor: HIGHLIGHT, boxOpacity: 0.85, boxPadding: 3 },
     title: { ...FOLLOW, align: 'center', offset: 0 },
     subtitle: { ...FOLLOW },
     credits: { ...FOOTER_TEXT, offset: 9 },

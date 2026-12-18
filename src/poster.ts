@@ -1,6 +1,6 @@
-import { TEXT_SIZE, posterSize, type LabelCase, type PosterLettering, type PosterTextKey, type Settings } from './settings';
+import { TEXT_SIZE, posterSize, type BoxShape, type LabelCase, type PosterLettering, type PosterTextKey, type Settings } from './settings';
 import { cssFont, faceFor, loadFonts } from './fonts';
-import { cased, charScales } from './labels/style';
+import { alongCurve, boxOutline, cased, charScales } from './labels/style';
 
 export type Rect = { x: number; y: number; width: number; height: number };
 export interface PosterLayout {
@@ -18,6 +18,7 @@ interface Lettering {
   case: LabelCase;
   underline: boolean;
   curve: number;
+  box: { shape: BoxShape; color: string; opacity: number; padding: number };
 }
 
 export const DEFAULT_ATTRIBUTION =
@@ -64,13 +65,17 @@ function posterLook(s: Settings, k: PosterTextKey): PosterLettering {
     size: t.size ?? d.size * TEXT_SIZE[k],
     letterSpacing: t.letterSpacing ?? d.letterSpacing,
     curve: t.curve ?? d.curve,
+    box: t.box ?? d.box,
+    boxColor: t.boxColor ?? d.boxColor,
+    boxOpacity: t.boxOpacity ?? d.boxOpacity,
+    boxPadding: t.boxPadding ?? d.boxPadding,
   };
 }
 
 const faceOf = (t: PosterLettering) => faceFor(t.font, t.bold, t.italic);
 
-function letteringAt(t: PosterLettering, size: number): Lettering {
-  return { face: faceOf(t), size, spacing: t.letterSpacing * size, case: t.case, underline: t.underline, curve: t.curve };
+function letteringAt(t: PosterLettering, size: number, padding: number): Lettering {
+  return { face: faceOf(t), size, spacing: t.letterSpacing * size, case: t.case, underline: t.underline, curve: t.curve, box: { shape: t.box, color: t.boxColor, opacity: t.boxOpacity, padding } };
 }
 
 function setLetters(ctx: CanvasRenderingContext2D, text: string, l: Lettering) {
@@ -95,6 +100,8 @@ function drawText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
   const half = width / 2;
   const middle = start + half;
   const arcAt = (u: number) => (half ? { dy: (sag * u * u) / (half * half), slope: (2 * sag * u) / (half * half) } : { dy: 0, slope: 0 });
+  const drop = l.size * 0.12, thick = Math.max(1, l.size * 0.05);
+  if (l.box.shape !== 'none') drawBox(ctx, text, l, half, (u) => ({ x: middle + u, y: y + arcAt(u).dy, slope: arcAt(u).slope }), l.underline ? drop + thick : 0);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   let cx = start;
@@ -110,7 +117,6 @@ function drawText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
     cx += w + l.spacing;
   }
   if (!l.underline) return;
-  const drop = l.size * 0.12, thick = Math.max(1, l.size * 0.05);
   if (!sag) {
     ctx.fillRect(start, y + drop, width, thick);
     return;
@@ -123,6 +129,21 @@ function drawText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
   ctx.lineWidth = thick;
   ctx.strokeStyle = ctx.fillStyle;
   ctx.stroke();
+}
+
+function drawBox(ctx: CanvasRenderingContext2D, text: string, l: Lettering, half: number, base: (u: number) => { x: number; y: number; slope: number }, underlineReach: number) {
+  ctx.font = cssFont(l.face, l.size);
+  const capHeight = ctx.measureText('H').actualBoundingBoxAscent;
+  const descent = Math.max(ctx.measureText(cased(text, l.case)).actualBoundingBoxDescent, underlineReach);
+  const p = l.box.padding;
+  ctx.save();
+  ctx.globalAlpha *= l.box.opacity;
+  ctx.fillStyle = l.box.color;
+  ctx.beginPath();
+  for (const [u, v] of boxOutline(-half - p, half + p, -capHeight - p, descent + p, l.box.shape)) ctx.lineTo(...alongCurve(u, v, base));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 }
 
 function whitenMargins(ctx: CanvasRenderingContext2D, poster: Rect, map: Rect) {
@@ -184,7 +205,7 @@ export async function drawDecor(ctx: CanvasRenderingContext2D, s: Settings, post
   await loadFonts(looks.map(faceOf));
   const P = s.poster;
   const pt = (v: number) => (v / 72) * pxPerInch;
-  const [title, subtitle, credits, date] = looks.map((t) => letteringAt(t, pt(t.size)));
+  const [title, subtitle, credits, date] = looks.map((t) => letteringAt(t, pt(t.size), pt(t.boxPadding)));
   const bw = Math.max(0.5, pt(P.borderWidth));
   const borderReach = P.border === 'double' ? bw * 6.5 : P.border === 'single' ? bw : 0;
   const edgeAlongLimits = s.target.placeOnly && s.target.limits.length > 0;
