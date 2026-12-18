@@ -49,7 +49,7 @@ export function cssFont(name: string, size: number) {
 }
 
 function loadFont(name: string): Promise<void> {
-  const url = `/fonts/ttf/${encodeURIComponent(name.replace(/ /g, '-'))}.ttf`;
+  const url = `${import.meta.env.BASE_URL}fonts/ttf/${encodeURIComponent(name.replace(/ /g, '-'))}.ttf`;
   return new FontFace(name, `url("${url}")`, { weight: fontWeight(name), style: fontStyle(name) }).load().then(
     (face) => void document.fonts.add(face),
     () => console.warn(`Font "${name}" could not be loaded from ${url}`),

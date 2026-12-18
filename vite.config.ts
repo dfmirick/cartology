@@ -84,6 +84,7 @@ function googleFonts(): Plugin {
 }
 
 export default defineConfig({
+  base: './',
   worker: { format: 'es' },
   build: { chunkSizeWarningLimit: 1500 },
   plugins: [googleFonts()],
