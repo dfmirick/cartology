@@ -14,7 +14,7 @@ import { WaterPreview } from './waterlines/render';
 import { drawGrain } from './paper';
 import { Panel, el, numberBox, row, selectBox, setPath, type ChangeKind, type Control, type ForceInfo, type Hint, type Section } from './ui';
 import { drawLimits, fillFraction, limitsBounds, placeOnly, projectLimits } from './limits';
-import { ICONS, MATERIAL, icon, materialIcon } from './icons';
+import { ICONS, icon } from './icons';
 import { FORMATS, download, maxCanvasDim, overGpuLimit, renderPoster } from './export';
 import { createSearch } from './search';
 import { posterLayout, drawDecor, currentMonthYear, DEFAULT_ATTRIBUTION, type Rect } from './poster';
@@ -42,7 +42,7 @@ const rootCss = (name: string) => getComputedStyle(document.documentElement).get
 
 let fonts = [...BUNDLED_FONTS];
 try {
-  const added: string[] = await (await fetch('/fonts/fonts.json')).json();
+  const added: string[] = await (await fetch(`${import.meta.env.BASE_URL}fonts/fonts.json`)).json();
   fonts = [...new Set([...fonts, ...added])];
 } catch {}
 await loadFonts(fonts);
@@ -69,9 +69,44 @@ const map = new maplibregl.Map({
 attachPatterns(map);
 if (import.meta.env.DEV) Object.assign(window, { __map: map });
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), 'top-right');
+map.addControl(locateControl(), 'top-right');
 setUpAttributionFold();
 map.touchPitch.disable();
 map.dragRotate.disable();
+
+function locateControl(): maplibregl.IControl {
+  const box = document.createElement('div');
+  box.className = 'maplibregl-ctrl maplibregl-ctrl-group locate-ctrl';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'maplibregl-ctrl-locate';
+  button.title = 'Go to my location';
+  button.setAttribute('aria-label', 'Go to my location');
+  button.innerHTML = '<span class="maplibregl-ctrl-icon" aria-hidden="true"></span>';
+  box.append(button);
+  if (!('geolocation' in navigator)) button.disabled = true;
+  button.addEventListener('click', () => {
+    button.classList.add('locating');
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        button.classList.remove('locating');
+        flyToFrame([coords.longitude, coords.latitude], Math.max(map.getZoom(), 14));
+      },
+      (err) => {
+        button.classList.remove('locating');
+        button.title = err.code === err.PERMISSION_DENIED ? 'Location access is blocked' : 'Could not find your location';
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+    );
+  });
+  return { onAdd: () => box, onRemove: () => box.remove() };
+}
+
+function flyToFrame(center: [number, number], zoom: number) {
+  const [cx, cy] = centreOf(frameRect());
+  const offset: [number, number] = [cx - stage.clientWidth / 2, cy - stage.clientHeight / 2];
+  map.flyTo({ center, zoom, offset, bearing: map.getBearing(), duration: FLIGHT_MS });
+}
 
 function setUpAttributionFold() {
   const attribution = map.getContainer().querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
@@ -332,6 +367,7 @@ function apply(kind: ApplyKind) {
 }
 
 function setSettings(next: Partial<Settings>) {
+  uploadedTemplate = '';
   const known = !!TEMPLATES[next.template ?? ''];
   settings = withDefaults(next);
   if (!known) settings.template = closestTemplate(settings);
@@ -415,8 +451,8 @@ const scrollObserver = new ResizeObserver(syncScrollbarShown);
 for (const box of [panelScroll, ...panelScroll.children]) scrollObserver.observe(box);
 syncScrollbarShown();
 
-const hideBtn = el('button', { type: 'button', class: 'hide-panel', 'aria-label': 'Hide panel', title: 'Hide panel' }, materialIcon(MATERIAL.map, 16));
-showBtn.append(materialIcon(MATERIAL.map, 16));
+const hideBtn = el('button', { type: 'button', class: 'hide-panel', 'aria-label': 'Hide panel', title: 'Hide panel' }, icon(ICONS.map, 16));
+showBtn.append(icon(ICONS.map, 16));
 let hoverHeld: HTMLElement | null = null;
 function releaseHover(e?: PointerEvent) {
   if (!hoverHeld) return;
@@ -509,8 +545,19 @@ const templateButtons = TEMPLATE_NAMES.map((name) => {
   };
   return b;
 });
-templatesEl.append(el('h2', { class: 'panel-group' }, 'Template'), el('div', { class: 'tpl-grid' }, ...templateButtons));
-const syncTemplates = () => templateButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(TEMPLATE_NAMES[i] === settings.template)));
+let uploadedTemplate = '';
+const uploadButton = el(
+  'button',
+  { type: 'button', class: 'tpl tpl-upload', title: 'Upload a custom template (JSON)', 'aria-label': 'Upload a custom template', 'aria-pressed': 'false' },
+  icon(ICONS.upload, 16),
+);
+uploadButton.onclick = () => importInput.click();
+templatesEl.append(el('h2', { class: 'panel-group' }, 'Template'), el('div', { class: 'tpl-grid' }, ...templateButtons, uploadButton));
+const syncTemplates = () => {
+  templateButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(!uploadedTemplate && TEMPLATE_NAMES[i] === settings.template)));
+  uploadButton.setAttribute('aria-pressed', String(!!uploadedTemplate));
+  uploadButton.title = uploadedTemplate ? `Custom template “${uploadedTemplate}”. Click to upload another (JSON)` : 'Upload a custom template (JSON)';
+};
 
 type MenuItem = { label: string; checked?: boolean; disabled?: boolean; run: () => void } | 'sep';
 
@@ -519,7 +566,7 @@ document.addEventListener('pointerdown', (e) => closeOpenMenu && !(e.target as E
 
 function split(label: string, primary: boolean, caretLabel: string, items: () => MenuItem[]) {
   const main = el('button', { type: 'button', class: 'split-main' }, label);
-  const caret = el('button', { type: 'button', class: 'split-caret', 'aria-label': caretLabel, title: caretLabel, 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon(ICONS.up));
+  const caret = el('button', { type: 'button', class: 'split-caret', 'aria-label': caretLabel, title: caretLabel, 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon(ICONS.menuUp));
   const list = el('div', { class: 'menu', role: 'menu' });
   const wrap = el('div', { class: primary ? 'split primary' : 'split' }, main, caret, list);
   let isOpen = false;
@@ -608,6 +655,8 @@ importInput.onchange = async () => {
   if (!file) return;
   try {
     setSettings(JSON.parse(await file.text()));
+    uploadedTemplate = file.name.replace(/\.json$/i, '').replace(/^map-preset-/, '');
+    syncTemplates();
     say(`Imported “${file.name}”`);
   } catch {
     alert('Could not read that preset file.');
@@ -631,7 +680,7 @@ function syncSave() {
   saveSplit.main.title = presetExists() ? `Save to “${presetName}”` : 'Save as a new preset';
 }
 syncSave();
-const importBtn = el('button', { type: 'button', class: 'foot-btn', title: 'Import a preset (JSON)', 'aria-label': 'Import a preset' }, materialIcon(MATERIAL.upload));
+const importBtn = el('button', { type: 'button', class: 'foot-btn', title: 'Import a preset (JSON)', 'aria-label': 'Import a preset' }, icon(ICONS.upload, 18));
 importBtn.onclick = () => importInput.click();
 
 const exportSplit = split('Export', true, 'Export format', () =>
@@ -731,7 +780,7 @@ const LABEL_CLASSES: [key: string, label: string, force: boolean][] = [
   ['island', 'Islands', true],
   ['peak', 'Hills', true],
   ['water', 'Water bodies', true],
-  ['street', 'Streets', false],
+  ['street', 'Streets', true],
   ['poi', 'Places of interest', true],
 ];
 const posterFontTargets = [{ label: 'Default', path: 'poster.style.font' }, ...POSTER_TEXTS.map(([k, label]) => ({ label, path: `poster.${k}.font` }))];
@@ -773,6 +822,7 @@ const textDefault: Control = {
     { type: 'range', path: 'poster.style.letterSpacing', label: 'Letter spacing', min: 0, max: 1.5, step: 0.01, unit: 'em' },
     { type: 'textCase', path: 'poster.style' },
     { type: 'range', path: 'poster.style.curve', label: 'Curve', min: -1, max: 1, step: 0.01 },
+    { type: 'textBox', path: 'poster.style', unit: 'pt' },
   ],
 };
 
@@ -785,8 +835,16 @@ function lettering(k: PosterTextKey, min: number, max: number, step: number): Co
     { type: 'inherit', path: `${p}.letterSpacing`, label: 'Letter spacing', min: 0, max: 1.5, step: 0.01, unit: 'em', fallback: () => settings.poster.style.letterSpacing },
     { type: 'textCase', path: p },
     { type: 'inherit', path: `${p}.curve`, label: 'Curve', min: -1, max: 1, step: 0.01, fallback: () => settings.poster.style.curve },
+    { type: 'textBox', path: p, unit: 'pt' },
   ];
 }
+
+const poiTypes: Control[] = [
+  { type: 'heading', text: 'Type' },
+  { type: 'toggle', path: 'labels.poiMarker', label: 'Dot marker' },
+  ...Object.keys(POI_GROUPS).map((g): Control => ({ type: 'toggle', path: `labels.poiGroups.${g}`, label: g[0].toUpperCase() + g.slice(1) })),
+  { type: 'note', text: 'Place-of-interest names only exist in zoom-14 data. Set Label data to All under Placement, or tick Force show above, to see them zoomed out.' },
+];
 
 type ForceControl = Extract<Control, { type: 'line' | 'area' | 'labelClass' }>;
 const forcedOff = new Map<ForcePath, string>();
@@ -892,36 +950,6 @@ const sections: Section[] = [
       { type: 'range', path: 'poster.borderWidth', label: 'Border weight', min: 0.25, max: 6, step: 0.05, unit: 'pt' },
       { type: 'color', path: 'poster.textColor', label: 'Border & text' },
       { type: 'note', text: 'Margins, border and text show in Preview and the export. Margins print plain white.' },
-      { type: 'heading', text: 'Searched place' },
-      { type: 'toggle', path: 'target.placeOnly', label: 'Place only' },
-      {
-        type: 'when',
-        mute: true,
-        test: () => settings.target.placeOnly,
-        controls: [
-          { type: 'select', path: 'target.edge', label: 'Edge', options: ['none', 'rule', 'rings', 'ghost'] },
-          { type: 'select', path: 'target.outside', label: 'Outside the limits', options: ['white', ['paper', 'Map paper']] },
-          { type: 'range', path: 'target.fitPadding', label: 'Fit padding', min: 0, max: 40, step: 1, unit: '%' },
-          {
-            type: 'note',
-            text: () =>
-              placeOnly(settings)
-                ? 'Fits the place’s limits to the map and draws nothing past them in Preview and the export. Labels outside are left out; the title carries the name. Rotate, under Size, turns yellow when the place would fit better turned.'
-                : 'Search for a town or city: Place only needs its boundary, and a searched point or road has none.',
-          },
-        ],
-      },
-      {
-        type: 'when',
-        mute: true,
-        test: () => !settings.target.placeOnly,
-        controls: [
-          { type: 'toggle', path: 'target.offset', label: 'Offset from centre' },
-          { type: 'range', path: 'target.up', label: 'Up', min: -100, max: 100, step: 1, unit: '%' },
-          { type: 'range', path: 'target.right', label: 'Right', min: -100, max: 100, step: 1, unit: '%' },
-          { type: 'note', text: () => (settings.target.at ? 'Percent of the distance from the map centre to its edge. Negative values move it down or left.' : 'Search for a place first. It will then sit here instead of the centre.') },
-        ],
-      },
     ],
   },
   {
@@ -972,7 +1000,48 @@ const sections: Section[] = [
           { type: 'range', path: 'poster.date.offset', label: 'Gap below map', min: 0, max: 144, step: 1, unit: 'pt' },
         ],
       },
-      addFont(posterFontTargets),
+      ...(import.meta.env.DEV ? [addFont(posterFontTargets)] : []),
+    ],
+  },
+  {
+    group: STYLE,
+    title: 'Search',
+    icon: ICONS.place,
+    open: true,
+    controls: [
+      { type: 'heading', text: 'Framing' },
+      { type: 'toggle', path: 'target.placeOnly', label: 'Place only' },
+      {
+        type: 'when',
+        mute: true,
+        test: () => settings.target.placeOnly,
+        controls: [
+          { type: 'select', path: 'target.edge', label: 'Edge', options: ['none', 'rule', 'rings', 'ghost'] },
+          { type: 'select', path: 'target.outside', label: 'Outside the limits', options: ['white', ['paper', 'Map paper']] },
+          { type: 'range', path: 'target.fitPadding', label: 'Fit padding', min: 0, max: 40, step: 1, unit: '%' },
+          {
+            type: 'note',
+            text: () =>
+              placeOnly(settings)
+                ? 'Fits the place’s limits to the map and draws nothing past them in Preview and the export. Labels outside are left out; the title carries the name. Rotate, under Size, turns yellow when the place would fit better turned.'
+                : 'Search for a town or city: Place only needs its boundary, and a searched point or road has none.',
+          },
+        ],
+      },
+      {
+        type: 'when',
+        mute: true,
+        test: () => !settings.target.placeOnly,
+        controls: [
+          { type: 'toggle', path: 'target.offset', label: 'Offset from centre' },
+          { type: 'range', path: 'target.up', label: 'Up', min: -100, max: 100, step: 1, unit: '%' },
+          { type: 'range', path: 'target.right', label: 'Right', min: -100, max: 100, step: 1, unit: '%' },
+          { type: 'note', text: () => (settings.target.at ? 'Percent of the distance from the map centre to its edge. Negative values move it down or left.' : 'Search for a place first. It will then sit here instead of the centre.') },
+        ],
+      },
+      { type: 'heading', text: 'Label' },
+      { type: 'custom', render: searchedInfo },
+      { type: 'range', path: 'labels.searchedScale', label: 'Size', min: 0.5, max: 4, step: 0.05, unit: '×' },
     ],
   },
   {
@@ -1102,38 +1171,16 @@ const sections: Section[] = [
     icon: ICONS.labels,
     controls: [
       { type: 'labelDefault', path: 'labels.style', fonts: families },
-      ...LABEL_CLASSES.map(([k, label, force]): Control => ({ type: 'labelClass', path: `labels.${k}`, label, fonts: families, force: force ? forceInfo(`labels.${k}` as ForcePath) : undefined })),
-      {
-        type: 'group',
-        label: 'Place-of-interest kinds',
-        controls: [
-          { type: 'toggle', path: 'labels.poiMarker', label: 'Dot marker' },
-          ...Object.keys(POI_GROUPS).map((g): Control => ({ type: 'toggle', path: `labels.poiGroups.${g}`, label: g[0].toUpperCase() + g.slice(1) })),
-          { type: 'note', text: 'Place-of-interest names only exist in zoom-14 data. Set Label data to All under Placement, or tick Force show on Places of interest, to see them zoomed out.' },
-        ],
-      },
-      {
-        type: 'group',
-        label: 'Placement',
-        controls: [
-          { type: 'select', path: 'labels.detail', label: 'Label data', options: DETAILS },
-          { type: 'note', text: 'Standard shows what each zoom normally includes. More adds suburbs and hamlets at every zoom (from zoom 7). All adds every neighbourhood and place of interest (from zoom 10), slower when zoomed out. Then lower each label’s Min zoom.' },
-          { type: 'range', path: 'labels.padding', label: 'Spacing', min: 0, max: 30, step: 0.5, unit: 'px' },
-          { type: 'toggle', path: 'labels.allowOverlap', label: 'Allow overlaps' },
-          { type: 'range', path: 'labels.framePadding', label: 'Edge padding', min: 0, max: 60, step: 1, unit: 'px' },
-          { type: 'range', path: 'labels.maxShift', label: 'Max nudge', min: 0, max: 400, step: 5, unit: 'px' },
-        ],
-      },
-      {
-        type: 'group',
-        label: 'Searched place',
-        controls: [
-          { type: 'custom', render: searchedInfo },
-          { type: 'range', path: 'labels.searchedScale', label: 'Size', min: 0.5, max: 4, step: 0.05, unit: '×' },
-        ],
-      },
-      { type: 'note', text: 'Each label follows Default until you change it there. Underline draws under every name except streets.' },
-      addFont(labelFontTargets),
+      ...LABEL_CLASSES.map(([k, label, force]): Control => ({ type: 'labelClass', path: `labels.${k}`, label, fonts: families, force: force ? forceInfo(`labels.${k}` as ForcePath) : undefined, extras: k === 'poi' ? poiTypes : undefined })),
+      { type: 'note', text: 'Each label follows Default until you change it there.' },
+      { type: 'heading', text: 'Placement' },
+      { type: 'select', path: 'labels.detail', label: 'Label data', options: DETAILS },
+      { type: 'note', text: 'Standard shows what each zoom normally includes. More adds suburbs and hamlets at every zoom (from zoom 7). All adds every neighbourhood and place of interest (from zoom 10), slower when zoomed out. Then lower each label’s Min zoom.' },
+      { type: 'range', path: 'labels.padding', label: 'Spacing', min: 0, max: 30, step: 0.5, unit: 'px' },
+      { type: 'toggle', path: 'labels.allowOverlap', label: 'Allow overlaps' },
+      { type: 'range', path: 'labels.framePadding', label: 'Edge padding', min: 0, max: 60, step: 1, unit: 'px' },
+      { type: 'range', path: 'labels.maxShift', label: 'Max nudge', min: 0, max: 400, step: 5, unit: 'px' },
+      ...(import.meta.env.DEV ? [addFont(labelFontTargets)] : []),
     ],
   },
 ];

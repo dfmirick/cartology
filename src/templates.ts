@@ -10,8 +10,6 @@ const AREAS = ['building', 'pier', 'landuse', 'industrial', 'park', 'cemetery', 
 
 const LOOK: (keyof Settings)[] = ['palette', 'adjust', 'water', 'paper', 'layers', 'labels', 'poster'];
 
-const PLAN_BOUNDARY = { color: '#5e4c37', opacity: 0.85, dash: 'dash-dot' as const };
-
 function withAreas(common: DeepPartial<AreaStyle>, layers: DeepPartial<Layers>): DeepPartial<Layers> {
   const out: Record<string, unknown> = { ...layers };
   for (const area of AREAS) out[area] = { ...common, ...layers[area] };
@@ -129,7 +127,7 @@ export const TEMPLATES: Record<string, Template> = {
         park: { outlineDash: 'dotted' },
         cemetery: { outlineDash: 'dotted' },
         recreation: { outlineDash: 'dotted' },
-        wood: { pattern: 'stipple', patternOpacity: 0.35, patternSpacing: 6, outline: false },
+        wood: { pattern: 'dots', patternOpacity: 0.35, patternSpacing: 6, outline: false },
         landuse: { show: false },
         grass: { show: false },
         motorway: { double: true, width: 0.85 },
@@ -138,53 +136,16 @@ export const TEMPLATES: Record<string, Template> = {
         rail: { ties: true },
       }),
       labels: {
-        style: { font: 'Jost', bold: false, haloWidth: 1.2 },
-        ...italicIn('IM Fell DW Pica'),
+        style: { font: 'Jost', bold: false, letterSpacing: 0, haloWidth: 1.2 },
+        // Jost for every class, including the ones that default to an IM Fell italic.
+        ...Object.fromEntries((['water', 'island', 'peak', 'street', 'poi'] as const).map((key) => [key, { font: 'Jost' }])),
       },
       paper: { grain: 0.1 },
       poster: {
         border: 'single',
         borderWidth: 0.75,
-        ...lettering({ font: 'IM Fell DW Pica', bold: false, letterSpacing: 0.4 }),
-        ...footers({ font: 'IM Fell DW Pica' }),
-      },
-    },
-  },
-
-  'Town Plan': {
-    description: 'A suburban town plan with black streets, grey house blocks, sepia dash-dot town lines, tight fading rings and no title.',
-    theme: THEMES['Monochrome Ink'],
-    settings: {
-      water: { spacing: 1.2, growth: 1.05, rings: 22, falloff: 3.3 },
-      layers: {
-        boundary: { ...PLAN_BOUNDARY, width: 1.4 },
-        county: { ...PLAN_BOUNDARY, width: 0.8 },
-        town: { ...PLAN_BOUNDARY, width: 0.8 },
-        tertiary: { width: 1, opacity: 0.95 },
-        service: { driveways: true },
-        bridge: { show: false },
-        ferry: { show: false },
-        pier: { show: false },
-        bare: { show: false },
-        waterway: { intermittent: false },
-        cemetery: { pattern: 'none', outlineDash: 'dotted', minzoom: 0 },
-        building: { minzoom: 12, outlineWidth: 0.2 },
-      },
-      labels: {
-        style: { letterSpacing: 0 },
-        framePadding: 8,
-        town: { size: 12 },
-        village: { show: false },
-        suburb: { show: false },
-        peak: { show: false },
-      },
-      poster: {
-        margins: { top: 1, bottom: 1, left: 1, right: 1 },
-        border: 'double',
-        borderWidth: 1,
-        title: { show: false },
-        subtitle: { show: false },
-        ...footers({ size: 14 }),
+        ...lettering({ font: 'Jost', bold: false, letterSpacing: 0 }),
+        ...footers({ font: 'Jost' }),
       },
     },
   },

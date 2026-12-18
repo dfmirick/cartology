@@ -119,7 +119,7 @@ export function createFontPicker(opts: {
   return el(
     'div',
     { class: 'fontpicker' },
-    el('label', { class: 'box wide' }, icon(ICONS.search, 13), query),
+    el('label', { class: 'box wide' }, icon(ICONS.search), query),
     row('Category', null, selectBox(category)),
     list,
     status,

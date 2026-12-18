@@ -27,7 +27,7 @@ function limitsOf(hit: Hit): number[][][][] {
 const message = (text: string) => el('li', { class: 'muted' }, text);
 
 export function createSearch(map: MLMap, getFrame: () => Rect, stage: HTMLElement, onPick: (name: string, at: [number, number], zoom: number, limits: number[][][][]) => void): HTMLElement {
-  const input = el('input', { type: 'search', placeholder: 'Search a place, then Enter', 'aria-label': 'Search a place' });
+  const input = el('input', { type: 'search', placeholder: 'Search for a location', 'aria-label': 'Search a place' });
   const results = el('ul', { class: 'search-results', hidden: '' });
   const form = el('form', { class: 'search', role: 'search' }, el('label', { class: 'search-field' }, icon(ICONS.search), input), results);
   const close = () => {

@@ -1,4 +1,4 @@
-import { DASHES, PATTERNS, type AreaStyle, type LabelCase, type LineStyle, type Settings } from './settings';
+import { DASHES, PATTERNS, type AreaStyle, type BoxShape, type LabelCase, type LineStyle, type Settings } from './settings';
 import { ICONS, icon } from './icons';
 import { defaultSize, defaultSpacing, type LabelKey } from './labels/style';
 
@@ -18,7 +18,7 @@ export type Control =
   | { type: 'line'; path: Path; label: string; extras?: Control[]; force?: ForceInfo }
   | { type: 'area'; path: Path; label: string; note?: Text; extras?: Control[]; force?: ForceInfo }
   | { type: 'text'; path: Path; label: string; placeholder?: Text }
-  | { type: 'labelClass'; path: Path; label: string; fonts: () => string[]; force?: ForceInfo }
+  | { type: 'labelClass'; path: Path; label: string; fonts: () => string[]; force?: ForceInfo; extras?: Control[] }
   | { type: 'labelDefault'; path: Path; fonts: () => string[] }
   | { type: 'heading'; text: string }
   | { type: 'note'; text: Text }
@@ -27,6 +27,7 @@ export type Control =
   | { type: 'font'; path: Path; fonts: () => string[] }
   | { type: 'textStyle'; path: Path }
   | { type: 'textCase'; path: Path }
+  | { type: 'textBox'; path: Path; unit: string }
   | { type: 'custom'; render: () => HTMLElement }
   | { type: 'when'; test: () => boolean; controls: Control[]; mute?: boolean };
 
@@ -82,9 +83,6 @@ const REPEAT_INTERVAL = 90;
 const FAST_REPEAT_INTERVAL = 40;
 const FAST_REPEAT_AFTER = 900;
 
-const stepArrow = (d: string) => `<svg aria-hidden="true" width="7" height="7" viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
-const STEP_UP = stepArrow('M2 5.25L4 3.25l2 2');
-const STEP_DOWN = stepArrow('M2 2.75l2 2 2-2');
 
 const DASH_ARRAY: Record<string, string> = { solid: '', dashed: '3 2', dotted: '.1 2', 'dash-dot': '4 1.6 .1 1.6' };
 
@@ -146,7 +144,7 @@ export function row(label: string, reset: HTMLElement | null, control: HTMLEleme
 }
 
 export function selectBox(select: HTMLSelectElement) {
-  return el('span', { class: 'box select' }, select, icon(ICONS.down));
+  return el('span', { class: 'box select' }, select, icon(ICONS.menuDown));
 }
 
 const heading = (text: string) => el('h3', { class: 'sub' }, text);
@@ -192,7 +190,7 @@ export function numberBox(opts: NumberBoxOptions) {
   const arrow = (dir: 1 | -1) => {
     const up = dir > 0;
     const button = el('button', { type: 'button', class: 'step', tabindex: '-1', title: up ? 'Up one step' : 'Down one step', 'aria-label': `${up ? 'Increase' : 'Decrease'} ${opts.label}` });
-    button.innerHTML = up ? STEP_UP : STEP_DOWN;
+    button.append(icon(up ? ICONS.up : ICONS.down, 12));
     let timer = 0;
     const stop = () => clearTimeout(timer);
     button.onpointerdown = (e) => {
@@ -388,7 +386,7 @@ export class Panel {
       input.setAttribute('aria-label', `${action} ${title.toLowerCase()}`);
       count.textContent = `${n} of ${paths.length} shown`;
     });
-    return el('label', { class: 'all-row' }, el('span', { class: 'all-box' }, input, el('span', { class: 'all-icon', 'aria-hidden': 'true' })), text, count);
+    return el('label', { class: 'all-row' }, el('span', { class: 'all-box' }, input, el('span', { class: 'all-icon', 'aria-hidden': 'true' }, icon([ICONS.minus, ICONS.plusStem]))), text, count);
   }
 
   private layer(label: string, body: HTMLElement[], { show, swatch, cls }: { show?: Path; swatch?: () => string; cls?: string } = {}) {
@@ -577,7 +575,7 @@ export class Panel {
     return wrap;
   }
 
-  private labelLayer({ path, label, fonts, force }: ControlOf<'labelClass'>) {
+  private labelLayer({ path, label, fonts, force, extras = [] }: ControlOf<'labelClass'>) {
     const key = path.split('.').pop() as LabelKey;
     const lettering = () => this.settings().labels.style;
     const curves = key !== 'poi' && key !== 'street';
@@ -597,6 +595,8 @@ export class Panel {
         this.inheritNumber(`${path}.haloWidth`, 'Distance', () => lettering().haloWidth, { step: 0.1, unit: 'px', min: 0 }),
         this.inheritNumber(`${path}.haloBlur`, 'Blur radius', () => lettering().haloBlur, { step: 0.1, unit: 'px', min: 0 }),
         this.inheritNumber(`${path}.haloOpacity`, 'Opacity', () => lettering().haloOpacity, OPACITY),
+        this.boxRows(path, 'px'),
+        ...extras.map((c) => this.control(c)),
       ],
       { show: `${path}.show` },
     );
@@ -617,9 +617,36 @@ export class Panel {
         this.range(`${path}.haloWidth`, 'Distance', { step: 0.1, unit: 'px', min: 0 }),
         this.range(`${path}.haloBlur`, 'Blur radius', { step: 0.1, unit: 'px', min: 0 }),
         this.range(`${path}.haloOpacity`, 'Opacity', OPACITY),
+        this.boxRows(path, 'px'),
       ],
       { cls: 'lettering-default' },
     );
+  }
+
+  private boxRows(path: Path, unit: string) {
+    const parent = letteringDefaultFor(path);
+    const inherited = () => (parent ? this.get(parent) : null);
+    const shapes: [BoxShape, string][] = [['none', 'None'], ['rect', 'Rectangle'], ['rounded', 'Rounded']];
+    const input = el('select', { 'aria-label': 'Highlight shape' });
+    const box = selectBox(input);
+    input.onchange = () => this.set(`${path}.box`, input.value || null);
+    const details = el(
+      'div',
+      { class: 'when' },
+      parent ? this.color(`${path}.boxColor`, 'Colour', () => inherited().boxColor) : this.color(`${path}.boxColor`, 'Colour'),
+      parent ? this.inheritNumber(`${path}.boxOpacity`, 'Opacity', () => inherited().boxOpacity, OPACITY) : this.range(`${path}.boxOpacity`, 'Opacity', OPACITY),
+      parent ? this.inheritNumber(`${path}.boxPadding`, 'Padding', () => inherited().boxPadding, { step: 0.5, unit, min: 0, max: 40 }) : this.range(`${path}.boxPadding`, 'Padding', { step: 0.5, unit, min: 0, max: 40 }),
+    );
+    this.keepInSync(() => {
+      const own: BoxShape | null = this.get(`${path}.box`);
+      setChoices(input, [...(parent ? [['', 'Default'] as Choice] : []), ...shapes]);
+      input.value = own ?? '';
+      box.classList.toggle('inherit', !!parent && own === null);
+      const on = (own ?? inherited()?.box) !== 'none';
+      details.classList.toggle('muted-rows', !on);
+      details.inert = !on;
+    });
+    return el('div', {}, heading('Highlight'), row('Shape', this.resetButton(`${path}.box`, 'Shape'), box), details);
   }
 
   private inheritedLettering(path: Path) {
@@ -717,6 +744,7 @@ export class Panel {
       case 'font': return this.fontRow(c.path, c.fonts);
       case 'textStyle': return this.styleRow(c.path);
       case 'textCase': return this.caseRow(c.path);
+      case 'textBox': return this.boxRows(c.path, c.unit);
       case 'when': return this.when(c);
       case 'custom': return c.render();
     }
